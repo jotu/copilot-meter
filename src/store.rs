@@ -38,6 +38,14 @@ const SCHEMA: &str = "
     );
 ";
 
+/// `~/Library/Application Support/copilot-meter/data.sqlite`, creating the directory.
+pub fn default_db_path() -> std::io::Result<std::path::PathBuf> {
+    let home = std::env::var_os("HOME").ok_or_else(|| std::io::Error::other("HOME is not set"))?;
+    let dir = std::path::PathBuf::from(home).join("Library/Application Support/copilot-meter");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir.join("data.sqlite"))
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
         Self::init(rusqlite::Connection::open(path)?)

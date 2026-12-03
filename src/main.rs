@@ -17,8 +17,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("set-token") => set_token(),
+        Some("poll") => poll(),
         Some("fetch") => fetch(args.get(1).map(String::as_str)),
-        _ => Err("usage: copilot-meter set-token | fetch [fixture.json]".into()),
+        _ => Err("usage: copilot-meter set-token | fetch [fixture.json] | poll".into()),
     };
     if let Err(e) = result {
         eprintln!("error: {e}");
@@ -145,4 +146,26 @@ fn stty(arg: &str) {
         .arg(arg)
         .stdin(std::process::Stdio::inherit())
         .status();
+}
+
+/// Run one refresh cycle against the real API and the default database.
+fn poll() -> Result<(), String> {
+    use copilot_meter::{
+        github::GithubApi,
+        refresh::refresh,
+        store::{Store, default_db_path},
+    };
+
+    let token = entry()?
+        .get_password()
+        .map_err(|e| format!("no token in Keychain: {e}"))?;
+    let api = GithubApi::connect(token).map_err(|e| format!("{e:?}"))?;
+    let path = default_db_path().map_err(|e| e.to_string())?;
+    let store = Store::open(&path).map_err(|e| e.to_string())?;
+    let total = refresh(&store, &api, OffsetDateTime::now_utc()).map_err(|e| format!("{e:?}"))?;
+    println!(
+        "month-to-date: {total:.2} credits (stored in {})",
+        path.display()
+    );
+    Ok(())
 }
