@@ -1,0 +1,11 @@
+[package]
+name = "copilot-meter"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+keyring = "4.2.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+time = "0.3.55"
+ureq = { version = "3.5.2", features = ["json"] }
