@@ -105,3 +105,46 @@ fn month_samples(
     });
     samples
 }
+
+/// Heading shown above the chart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Header {
+    pub title: String,
+    pub subline: String,
+}
+
+/// Heading for a tab: what period is being shown, and where we are in it. UTC, like the data.
+pub fn header(tab: Tab, now: time::OffsetDateTime) -> Header {
+    let now = now.to_offset(time::UtcOffset::UTC);
+    let date = now.date();
+    let month_name = date.month().to_string();
+    let days_in_month = date.month().length(date.year());
+    match tab {
+        Tab::Month => {
+            let left = days_in_month - date.day();
+            let resets = match left {
+                0 => "resets at midnight UTC".to_string(),
+                1 => "resets in 1 day".to_string(),
+                n => format!("resets in {n} days"),
+            };
+            Header {
+                title: format!("{month_name} {}", date.year()),
+                subline: format!("Day {} of {days_in_month} · {resets}", date.day()),
+            }
+        }
+        Tab::Week => {
+            let monday =
+                date.day() as i64 - 1 - i64::from(date.weekday().number_days_from_monday());
+            let first = (monday + 1).max(1);
+            let last = (monday + 7).min(i64::from(days_in_month));
+            Header {
+                title: format!("{first} – {last} {} {}", &month_name[..3], date.year()),
+                subline: "Monday to Sunday, UTC".into(),
+            }
+        }
+        Tab::Today => Header {
+            title: format!("{} {} {month_name}", date.weekday(), date.day()),
+            subline: "UTC day".into(),
+        },
+    }
+}
