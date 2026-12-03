@@ -148,3 +148,36 @@ pub fn header(tab: Tab, now: time::OffsetDateTime) -> Header {
         },
     }
 }
+
+/// Where the month is heading if usage continues at the average rate so far.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Projection {
+    pub end_total: f64,
+    /// From `(now, used)` to `(month end, end_total)`, in chart coordinates.
+    pub line: [crate::chart::Sample; 2],
+}
+
+/// Linear extrapolation of month-to-date usage. `None` while it would be mostly noise.
+pub fn project(used: f64, now: time::OffsetDateTime) -> Option<Projection> {
+    let now = now.to_offset(time::UtcOffset::UTC);
+    let days_in_month = f64::from(now.month().length(now.year()));
+    let elapsed = f64::from(now.day() - 1)
+        + (now - now.date().midnight().assume_utc()).as_seconds_f64() / 86_400.0;
+    if elapsed < 3.0 {
+        return None;
+    }
+    let end_total = used / elapsed * days_in_month;
+    Some(Projection {
+        end_total,
+        line: [
+            crate::chart::Sample {
+                x: elapsed,
+                y: used,
+            },
+            crate::chart::Sample {
+                x: days_in_month,
+                y: end_total,
+            },
+        ],
+    })
+}
