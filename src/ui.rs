@@ -11,15 +11,15 @@ use copilot_meter::refresh::{ApiError, RefreshError, refresh};
 use copilot_meter::status::{Status, status};
 use copilot_meter::store::{DayTotal, Snapshot, Store, default_db_path};
 use copilot_meter::token;
-use copilot_meter::view::{Freshness, Tab, menubar_text, tab_chart};
+use copilot_meter::view::{Freshness, Projection, Tab, header, menubar_text, project, tab_chart};
 use eframe::egui::{self, Color32};
-use egui_plot::{GridMark, Line, Plot, PlotPoints, uniform_grid_spacer};
+use egui_plot::{AxisHints, GridMark, Line, Plot, PlotPoints, Points};
 use time::{Date, Duration as TimeDuration, OffsetDateTime, UtcOffset};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{MouseButton, MouseButtonState, Rect, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 const POLL_EVERY: Duration = Duration::from_secs(300);
-const WINDOW: egui::Vec2 = egui::vec2(420.0, 330.0);
+const WINDOW: egui::Vec2 = egui::vec2(420.0, 470.0);
 
 const BLUE: Color32 = Color32::from_rgb(10, 132, 255);
 const GREEN: Color32 = Color32::from_rgb(48, 209, 88);
@@ -310,30 +310,56 @@ impl eframe::App for App {
             .inner_margin(14.0);
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             ui.horizontal(|ui| {
-                for (tab, name) in [
-                    (Tab::Today, "Today"),
-                    (Tab::Week, "Week"),
-                    (Tab::Month, "Month"),
-                ] {
-                    ui.selectable_value(&mut self.tab, tab, name);
-                }
+                segmented_tabs(ui, &mut self.tab);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("↻").on_hover_text("Refresh now").clicked() {
+                    if ui
+                        .add(egui::Button::new("↻").frame(false))
+                        .on_hover_text("Refresh now")
+                        .clicked()
+                    {
                         let _ = self.commands.send(Cmd::Refresh);
                     }
                 });
             });
-            ui.add_space(6.0);
+            ui.add_space(10.0);
 
             if kind == Kind::Unauthorized {
                 self.token_form(ui, error.as_deref());
                 return;
             }
 
+            hero(ui, self.allowance, &summary);
+            ui.add_space(12.0);
+
+            let head = header(self.tab, now);
+            ui.label(egui::RichText::new(head.title).size(15.0).strong());
+            ui.label(egui::RichText::new(head.subline).size(12.0).weak());
+            ui.add_space(6.0);
+
+            let projection = (self.tab == Tab::Month)
+                .then(|| project(summary.used, now))
+                .flatten();
             let data = tab_chart(self.tab, now, self.allowance, &days, &snapshots);
-            plot(ui, self.tab, now, self.local_offset, &data);
+            let plot_height = (ui.available_height() - 58.0).max(120.0);
+            plot(
+                ui,
+                self.tab,
+                now,
+                self.local_offset,
+                &data,
+                projection.as_ref(),
+                plot_height,
+            );
             ui.add_space(8.0);
-            self.footer(ui, &freshness, &summary, last_ok, error.as_deref(), now);
+            self.footer(
+                ui,
+                &freshness,
+                &summary,
+                projection.as_ref(),
+                last_ok,
+                error.as_deref(),
+                now,
+            );
         });
     }
 }
@@ -370,45 +396,167 @@ impl App {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn footer(
         &self,
         ui: &mut egui::Ui,
         freshness: &Freshness,
         summary: &Summary,
+        projection: Option<&Projection>,
         last_ok: Option<OffsetDateTime>,
         error: Option<&str>,
         now: OffsetDateTime,
     ) {
-        ui.horizontal(|ui| {
-            ui.label(format!("Used {:.0}", summary.used));
-            ui.separator();
-            ui.colored_label(
-                if summary.status.over_allowance {
-                    RED
-                } else {
-                    ui.visuals().text_color()
-                },
-                format!("Left {:.0}", summary.status.remaining.round() + 0.0),
-            );
-            ui.separator();
-            ui.colored_label(BLUE, format!("Plan now {:.0}", summary.pace_now));
+        let text = ui.visuals().text_color();
+        ui.columns(3, |cols| {
+            stat(&mut cols[0], "USED", &thousands(summary.used), text);
+            stat(&mut cols[1], "PLAN NOW", &thousands(summary.pace_now), BLUE);
+            match projection {
+                Some(p) => {
+                    let colour = if p.end_total > self.allowance {
+                        RED
+                    } else {
+                        GREEN
+                    };
+                    stat(
+                        &mut cols[2],
+                        "ON TRACK FOR",
+                        &format!("~{}", thousands(p.end_total)),
+                        colour,
+                    );
+                }
+                None => stat(&mut cols[2], "ALLOWANCE", &thousands(self.allowance), text),
+            }
         });
+        ui.add_space(4.0);
         let ago = last_ok.map_or("not yet".to_string(), |t| ago(now - t));
         match freshness {
             Freshness::Stale(_) | Freshness::Loading => {
-                ui.colored_label(
-                    RED,
-                    format!(
-                        "⚠ stale, updated {ago}{}",
-                        error.map(|e| format!(" ({e})")).unwrap_or_default()
-                    ),
-                );
+                let why = error.map(|e| format!(" ({e})")).unwrap_or_default();
+                ui.colored_label(RED, format!("⚠ stale, updated {ago}{why}"));
             }
             _ => {
-                ui.weak(format!("updated {ago}"));
+                ui.label(
+                    egui::RichText::new(format!("updated {ago}"))
+                        .size(11.0)
+                        .weak(),
+                );
             }
         }
     }
+}
+
+/// Small caps label over a value.
+fn stat(ui: &mut egui::Ui, label: &str, value: &str, colour: Color32) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.label(egui::RichText::new(label).size(10.0).weak());
+        ui.label(egui::RichText::new(value).size(15.0).strong().color(colour));
+    });
+}
+
+/// Large "remaining" number with a status chip.
+fn hero(ui: &mut egui::Ui, allowance: f64, summary: &Summary) {
+    let remaining = summary.status.remaining.round() + 0.0;
+    ui.horizontal(|ui| {
+        let colour = if summary.status.over_allowance {
+            RED
+        } else {
+            ui.visuals().strong_text_color()
+        };
+        ui.label(
+            egui::RichText::new(thousands(remaining))
+                .size(38.0)
+                .strong()
+                .color(colour),
+        );
+        ui.label(egui::RichText::new("credits left").size(14.0).weak());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let gap = summary.used - summary.pace_now;
+            let (text, colour) = if summary.status.over_allowance {
+                ("Over allowance".to_string(), RED)
+            } else if summary.status.over_pace {
+                (format!("▲ {} over plan", thousands(gap)), RED)
+            } else {
+                (format!("✓ {} under plan", thousands(-gap)), GREEN)
+            };
+            egui::Frame::NONE
+                .fill(colour.gamma_multiply(0.18))
+                .corner_radius(10.0)
+                .inner_margin(egui::Margin::symmetric(9, 3))
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(text).size(12.0).strong().color(colour));
+                });
+        });
+    });
+    ui.label(
+        egui::RichText::new(format!("of {} this month", thousands(allowance)))
+            .size(12.0)
+            .weak(),
+    );
+}
+
+/// iOS-style segmented control.
+fn segmented_tabs(ui: &mut egui::Ui, tab: &mut Tab) {
+    let tabs = [
+        (Tab::Today, "Today"),
+        (Tab::Week, "Week"),
+        (Tab::Month, "Month"),
+    ];
+    let (width, height) = (66.0, 26.0);
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(width * 3.0 + 4.0, height + 4.0),
+        egui::Sense::hover(),
+    );
+    ui.painter()
+        .rect_filled(rect, 9.0, ui.visuals().extreme_bg_color);
+    for (i, (value, name)) in tabs.into_iter().enumerate() {
+        let cell = egui::Rect::from_min_size(
+            rect.min + egui::vec2(2.0 + width * i as f32, 2.0),
+            egui::vec2(width, height),
+        );
+        let response = ui.interact(cell, ui.scope_id().with(i), egui::Sense::click());
+        if response.clicked() {
+            *tab = value;
+        }
+        let selected = *tab == value;
+        let t = ui.ctx().animate_bool_with_time(response.id, selected, 0.12);
+        if t > 0.0 {
+            ui.painter().rect_filled(
+                cell,
+                7.0,
+                ui.visuals().widgets.inactive.bg_fill.gamma_multiply(t),
+            );
+        }
+        let colour = if selected {
+            ui.visuals().strong_text_color()
+        } else if response.hovered() {
+            ui.visuals().text_color()
+        } else {
+            ui.visuals().weak_text_color()
+        };
+        ui.painter().text(
+            cell.center(),
+            egui::Align2::CENTER_CENTER,
+            name,
+            egui::FontId::proportional(13.0),
+            colour,
+        );
+    }
+}
+
+/// `6684.4` -> `6,684`.
+fn thousands(value: f64) -> String {
+    let n = value.round() as i64;
+    let digits = n.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
 }
 
 fn ago(d: TimeDuration) -> String {
@@ -427,53 +575,140 @@ fn points(samples: &[chart::Sample]) -> PlotPoints<'static> {
     PlotPoints::from(samples.iter().map(|s| [s.x, s.y]).collect::<Vec<_>>())
 }
 
-fn plot(ui: &mut egui::Ui, tab: Tab, now: OffsetDateTime, offset: UtcOffset, data: &ChartData) {
+fn axis_k(value: f64) -> String {
+    if value >= 1000.0 {
+        let k = value / 1000.0;
+        if (k - k.round()).abs() < 1e-9 {
+            format!("{}k", k.round())
+        } else {
+            format!("{k:.1}k")
+        }
+    } else {
+        format!("{value:.0}")
+    }
+}
+
+fn plot(
+    ui: &mut egui::Ui,
+    tab: Tab,
+    now: OffsetDateTime,
+    offset: UtcOffset,
+    data: &ChartData,
+    projection: Option<&Projection>,
+    height: f32,
+) {
     let month_start = Date::from_calendar_date(now.year(), now.month(), 1).unwrap();
     let offset_hours = f64::from(offset.whole_seconds()) / 3600.0;
+    let days_in_month = f64::from(now.month().length(now.year()));
+    let day_start = f64::from(now.day() - 1);
 
-    let spacer = match tab {
-        Tab::Today => uniform_grid_spacer(|_| [0.25, 1.0 / 24.0 * 3.0, 1.0 / 24.0]),
-        Tab::Week => uniform_grid_spacer(|_| [1.0, 1.0, 1.0]),
-        Tab::Month => uniform_grid_spacer(|_| [7.0, 1.0, 1.0]),
+    // Vertical grid lines, one per label, so the grid carries no clutter of its own.
+    let spacer = move |input: egui_plot::GridInput| -> Vec<GridMark> {
+        let (lo, hi) = input.bounds;
+        let marks = |values: Vec<f64>| -> Vec<GridMark> {
+            values
+                .into_iter()
+                .filter(|v| *v >= lo - 1e-9 && *v <= hi + 1e-9)
+                .map(|value| GridMark {
+                    value,
+                    step_size: 1.0,
+                })
+                .collect()
+        };
+        match tab {
+            // Every 6 local hours: 00:00, 06:00, 12:00, 18:00.
+            Tab::Today => marks(
+                (-1..=5)
+                    .map(|n| day_start + (f64::from(n) * 6.0 - offset_hours) / 24.0)
+                    .collect(),
+            ),
+            Tab::Week => marks((0..=days_in_month as i64).map(|d| d as f64).collect()),
+            Tab::Month => marks(
+                [1, 5, 10, 15, 20, 25, 30]
+                    .iter()
+                    .map(|d| f64::from(*d) - 1.0)
+                    .collect(),
+            ),
+        }
     };
     let formatter = move |mark: GridMark, _: &RangeInclusive<f64>| match tab {
         Tab::Today => {
-            let hour = ((mark.value - mark.value.floor()) * 24.0 + offset_hours).rem_euclid(24.0);
+            let hour = ((mark.value - day_start) * 24.0 + offset_hours).rem_euclid(24.0);
             format!("{:02}:00", hour.round() as i64 % 24)
         }
         Tab::Week => {
-            let date = month_start + TimeDuration::days(mark.value.floor() as i64);
+            let date = month_start + TimeDuration::days(mark.value.round() as i64);
             format!("{} {}", &date.weekday().to_string()[..3], date.day())
         }
-        Tab::Month => format!("{}", mark.value.floor() as i64 + 1),
+        Tab::Month => format!("{}", mark.value.round() as i64 + 1),
     };
 
-    Plot::new("usage")
-        .height(190.0)
+    let weak = ui.visuals().weak_text_color();
+    let x_axis = AxisHints::new_x()
+        .formatter(formatter)
+        .label_spacing(10.0..=30.0)
+        .tick_label_color(weak)
+        .tick_label_font(egui::FontId::proportional(11.0));
+    let y_axis = AxisHints::new_y()
+        .formatter(|mark, _| axis_k(mark.value))
+        .label_spacing(10.0..=30.0)
+        .tick_label_color(weak)
+        .tick_label_font(egui::FontId::proportional(11.0));
+
+    let grid = ui.visuals().text_color().gamma_multiply(0.12);
+    let end = data.usage.last().and_then(|s| s.points.last()).copied();
+
+    Plot::new(("usage", tab as u8))
+        .height(height)
+        .show_background(false)
+        .show_x(false)
+        .show_y(false)
         .allow_zoom(false)
         .allow_drag(false)
         .allow_scroll(false)
         .allow_boxed_zoom(false)
         .allow_double_click_reset(false)
         .include_y(0.0)
+        .grid_color(grid)
+        .grid_spacing(40.0..=400.0)
         .x_grid_spacer(spacer)
-        .x_axis_formatter(formatter)
+        .custom_x_axes(vec![x_axis])
+        .custom_y_axes(vec![y_axis])
         .label_formatter(|pos| match pos {
             egui_plot::HoverPosition::NearDataPoint {
                 plot_name,
                 position,
                 ..
-            } => Some(format!("{plot_name}: {:.0} credits", position.y)),
+            } => Some(format!("{plot_name}  {}", thousands(position.y))),
             egui_plot::HoverPosition::Elsewhere { .. } => None,
         })
         .show(ui, |plot_ui| {
-            plot_ui.line(Line::new("plan", points(&data.pace)).color(BLUE).width(2.0));
-            for seg in &data.usage {
-                let color = if seg.over { RED } else { GREEN };
+            plot_ui.line(Line::new("Plan", points(&data.pace)).color(BLUE).width(2.0));
+            if let Some(p) = projection {
                 plot_ui.line(
-                    Line::new("usage", points(&seg.points))
-                        .color(color)
-                        .width(2.5),
+                    Line::new("On track", points(&p.line))
+                        .color(Color32::from_rgb(150, 150, 160))
+                        .width(1.8)
+                        .style(egui_plot::LineStyle::dashed_dense()),
+                );
+            }
+            for seg in &data.usage {
+                let colour = if seg.over { RED } else { GREEN };
+                plot_ui.line(
+                    Line::new("Used", points(&seg.points))
+                        .color(colour)
+                        .width(2.5)
+                        .fill(0.0)
+                        .fill_alpha(0.14),
+                );
+            }
+            if let Some(end) = end {
+                let over = data.usage.last().is_some_and(|s| s.over);
+                plot_ui.points(
+                    Points::new("Now", vec![[end.x, end.y]])
+                        .radius(4.5)
+                        .filled(true)
+                        .color(if over { RED } else { GREEN }),
                 );
             }
         });
