@@ -61,3 +61,52 @@ pub fn month_chart(daily: &[f64], allowance: f64, days_in_month: f64) -> ChartDa
     }
     chart(&samples, allowance, days_in_month)
 }
+
+/// Clip a chart to the x-range `lo..=hi`, interpolating at the edges.
+pub fn window(chart: &ChartData, lo: f64, hi: f64) -> ChartData {
+    ChartData {
+        pace: clip(&chart.pace, lo, hi),
+        usage: chart
+            .usage
+            .iter()
+            .map(|seg| Segment { over: seg.over, points: clip(&seg.points, lo, hi) })
+            .filter(|seg| seg.points.len() > 1)
+            .collect(),
+    }
+}
+
+/// Clip a polyline (ordered by x) to `lo..=hi`.
+fn clip(points: &[Sample], lo: f64, hi: f64) -> Vec<Sample> {
+    let at = |a: Sample, b: Sample, x: f64| Sample {
+        x,
+        y: a.y + (b.y - a.y) * ((x - a.x) / (b.x - a.x)),
+    };
+    let mut out: Vec<Sample> = Vec::new();
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if b.x < lo || a.x > hi {
+            continue;
+        }
+        let start = if a.x < lo { at(a, b, lo) } else { a };
+        let end = if b.x > hi { at(a, b, hi) } else { b };
+        if out.last() != Some(&start) {
+            out.push(start);
+        }
+        out.push(end);
+    }
+    out
+}
+
+/// Window `(lo, hi)` for the UTC day containing `date`.
+pub fn day_window(date: time::Date) -> (f64, f64) {
+    let start = f64::from(date.day() - 1);
+    (start, start + 1.0)
+}
+
+/// Window `(lo, hi)` for the Monday-to-Sunday UTC week containing `date`, clamped to its month.
+pub fn week_window(date: time::Date) -> (f64, f64) {
+    let days_in_month = f64::from(time::util::days_in_year_month(date.year(), date.month()));
+    let since_monday = f64::from(date.weekday().number_days_from_monday());
+    let monday = f64::from(date.day() - 1) - since_monday;
+    (monday.max(0.0), (monday + 7.0).min(days_in_month))
+}
