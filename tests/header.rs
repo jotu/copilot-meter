@@ -33,7 +33,10 @@ fn first_week_is_clipped_to_the_month_start() {
     // Dec 1 2026 is a Tuesday, so the week of Dec 3 only has Dec 1 to Dec 6 in this month.
     assert_eq!(
         h(Tab::Week, 3, 12),
-        ("1 – 6 Dec 2026".into(), "Monday to Sunday, UTC".into())
+        (
+            "1 – 6 Dec 2026".into(),
+            "Week 49 · Monday to Sunday, UTC".into()
+        )
     );
 }
 
@@ -54,4 +57,11 @@ fn today_names_the_weekday_and_date() {
         h(Tab::Today, 3, 12),
         ("Thursday 3 December".into(), "UTC day".into())
     );
+}
+
+#[test]
+fn week_number_is_the_iso_week() {
+    assert_eq!(h(Tab::Week, 10, 12).1, "Week 50 · Monday to Sunday, UTC");
+    // Mon Dec 28 2026 starts ISO week 53 (2026 has 53 weeks).
+    assert_eq!(h(Tab::Week, 30, 12).1, "Week 53 · Monday to Sunday, UTC");
 }

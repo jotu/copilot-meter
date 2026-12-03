@@ -139,7 +139,7 @@ pub fn header(tab: Tab, now: time::OffsetDateTime) -> Header {
             let last = (monday + 7).min(i64::from(days_in_month));
             Header {
                 title: format!("{first} – {last} {} {}", &month_name[..3], date.year()),
-                subline: "Monday to Sunday, UTC".into(),
+                subline: format!("Week {} · Monday to Sunday, UTC", date.iso_week()),
             }
         }
         Tab::Today => Header {
