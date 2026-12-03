@@ -149,7 +149,7 @@ impl Store {
 
     /// Settled days of a month whose models are stored too: the ones that never need refetching.
     pub fn complete_days(&self, year: i32, month: time::Month) -> Result<Vec<DayTotal>> {
-        Ok(self.days_where(year, month, "AND is_final = 1 AND models_saved = 1")?)
+        self.days_where(year, month, "AND is_final = 1 AND models_saved = 1")
     }
 
     /// Stored day totals for a month, oldest first.

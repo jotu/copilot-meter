@@ -11,7 +11,11 @@ use copilot_meter::refresh::{ApiError, RefreshError, refresh};
 use copilot_meter::status::{Status, status};
 use copilot_meter::store::{DayTotal, Snapshot, Store, default_db_path};
 use copilot_meter::token;
-use copilot_meter::view::{Freshness, Projection, Tab, header, menubar_text, project, tab_chart};
+use copilot_meter::usage::ModelUsage;
+use copilot_meter::view::{
+    Freshness, ModelShare, Projection, Tab, header, menubar_text, model_shares, period, project,
+    tab_chart,
+};
 use eframe::egui::{self, Color32};
 use egui_plot::{AxisHints, GridMark, Line, Plot, PlotPoints, Points};
 use time::{Date, Duration as TimeDuration, OffsetDateTime, UtcOffset};
@@ -19,7 +23,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{MouseButton, MouseButtonState, Rect, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 const POLL_EVERY: Duration = Duration::from_secs(300);
-const WINDOW: egui::Vec2 = egui::vec2(420.0, 470.0);
+const WINDOW: egui::Vec2 = egui::vec2(420.0, 580.0);
 
 const BLUE: Color32 = Color32::from_rgb(10, 132, 255);
 const GREEN: Color32 = Color32::from_rgb(48, 209, 88);
@@ -40,6 +44,8 @@ struct Shared {
     kind: Kind,
     days: Vec<DayTotal>,
     snapshots: Vec<Snapshot>,
+    /// Per-model credits for each tab's period, indexed by [`tab_index`].
+    models: [Vec<ModelUsage>; 3],
     last_ok: Option<OffsetDateTime>,
     error: Option<String>,
 }
@@ -128,6 +134,10 @@ fn publish(
             now.date().midnight().assume_utc() + TimeDuration::days(1),
         )
         .unwrap_or_default();
+    let models = [Tab::Today, Tab::Week, Tab::Month].map(|tab| {
+        let (from, to) = period(tab, now.date());
+        store.models_between(from, to).unwrap_or_default()
+    });
     let mut s = shared.lock().unwrap();
     // Nothing stored and nothing fetched: there is nothing to call stale.
     s.kind = if kind == Kind::Stale && days.is_empty() {
@@ -137,6 +147,7 @@ fn publish(
     };
     s.days = days;
     s.snapshots = snapshots;
+    s.models = models;
     if ok_at.is_some() {
         s.last_ok = ok_at;
     }
@@ -293,15 +304,17 @@ impl eframe::App for App {
         ctx.request_repaint_after(Duration::from_secs(30)); // keep "updated … ago" fresh
 
         let (freshness, summary, kind) = self.freshness(now);
-        let (days, snapshots, last_ok, error) = {
+        let (days, snapshots, models, last_ok, error) = {
             let s = self.shared.lock().unwrap();
             (
                 this_month(&s.days, now),
                 s.snapshots.clone(),
+                s.models[tab_index(self.tab)].clone(),
                 s.last_ok,
                 s.error.clone(),
             )
         };
+        let shares = model_shares(&models, 3);
 
         let frame = egui::Frame::NONE
             .fill(ui.visuals().panel_fill)
@@ -340,7 +353,12 @@ impl eframe::App for App {
                 .then(|| project(summary.used, now))
                 .flatten();
             let data = tab_chart(self.tab, now, self.allowance, &days, &snapshots);
-            let plot_height = (ui.available_height() - 58.0).max(120.0);
+            let models_height = if shares.is_empty() {
+                0.0
+            } else {
+                26.0 + 20.0 * shares.len() as f32
+            };
+            let plot_height = (ui.available_height() - 58.0 - models_height).max(120.0);
             plot(
                 ui,
                 self.tab,
@@ -351,6 +369,7 @@ impl eframe::App for App {
                 plot_height,
             );
             ui.add_space(8.0);
+            model_bars(ui, &shares);
             self.footer(
                 ui,
                 &freshness,
@@ -444,6 +463,65 @@ impl App {
             }
         }
     }
+}
+
+fn tab_index(tab: Tab) -> usize {
+    match tab {
+        Tab::Today => 0,
+        Tab::Week => 1,
+        Tab::Month => 2,
+    }
+}
+
+/// Per-model usage as a compact list of share bars.
+fn model_bars(ui: &mut egui::Ui, shares: &[ModelShare]) {
+    if shares.is_empty() {
+        return;
+    }
+    const PALETTE: [Color32; 3] = [
+        Color32::from_rgb(191, 90, 242),
+        Color32::from_rgb(255, 159, 10),
+        Color32::from_rgb(100, 210, 255),
+    ];
+    ui.label(egui::RichText::new("MODELS").size(10.0).weak());
+    ui.add_space(2.0);
+    for (i, row) in shares.iter().enumerate() {
+        let colour = if row.name == "Other" {
+            Color32::from_rgb(140, 140, 150)
+        } else {
+            PALETTE[i % PALETTE.len()]
+        };
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::hover());
+        let painter = ui.painter_at(rect);
+        let name_width = 130.0;
+        let pct_width = 40.0;
+        let bar = egui::Rect::from_min_max(
+            rect.min + egui::vec2(name_width, 6.0),
+            egui::pos2(rect.max.x - pct_width, rect.max.y - 6.0),
+        );
+        painter.rect_filled(bar, 3.0, ui.visuals().extreme_bg_color);
+        let fill = egui::Rect::from_min_size(
+            bar.min,
+            egui::vec2((bar.width() * row.share as f32).max(3.0), bar.height()),
+        );
+        painter.rect_filled(fill, 3.0, colour);
+        painter.text(
+            egui::pos2(rect.min.x, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            &row.name,
+            egui::FontId::proportional(12.0),
+            ui.visuals().text_color(),
+        );
+        painter.text(
+            egui::pos2(rect.max.x, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            format!("{:.0}%", row.share * 100.0),
+            egui::FontId::proportional(12.0),
+            ui.visuals().weak_text_color(),
+        );
+    }
+    ui.add_space(8.0);
 }
 
 /// Small caps label over a value.
@@ -766,6 +844,7 @@ pub fn run() -> Result<(), String> {
                 kind: Kind::Loading,
                 days: Vec::new(),
                 snapshots: Vec::new(),
+                models: Default::default(),
                 last_ok: None,
                 error: None,
             }));
