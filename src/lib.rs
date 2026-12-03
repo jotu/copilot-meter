@@ -6,3 +6,4 @@ pub mod refresh;
 pub mod status;
 pub mod store;
 pub mod usage;
+pub mod view;
