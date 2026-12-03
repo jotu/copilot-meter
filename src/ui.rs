@@ -1,0 +1,583 @@
+//! Menubar item + popover window. Everything testable lives in the library; this is glue.
+use std::ops::RangeInclusive;
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use copilot_meter::chart::{self, ChartData};
+use copilot_meter::config::Config;
+use copilot_meter::github::GithubApi;
+use copilot_meter::refresh::{ApiError, RefreshError, refresh};
+use copilot_meter::status::{Status, status};
+use copilot_meter::store::{DayTotal, Snapshot, Store, default_db_path};
+use copilot_meter::token;
+use copilot_meter::view::{Freshness, Tab, menubar_text, tab_chart};
+use eframe::egui::{self, Color32};
+use egui_plot::{GridMark, Line, Plot, PlotPoints, uniform_grid_spacer};
+use time::{Date, Duration as TimeDuration, OffsetDateTime, UtcOffset};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+use tray_icon::{MouseButton, MouseButtonState, Rect, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+const POLL_EVERY: Duration = Duration::from_secs(300);
+const WINDOW: egui::Vec2 = egui::vec2(420.0, 330.0);
+
+const BLUE: Color32 = Color32::from_rgb(10, 132, 255);
+const GREEN: Color32 = Color32::from_rgb(48, 209, 88);
+const RED: Color32 = Color32::from_rgb(255, 69, 58);
+
+// ---------------------------------------------------------------------------------------------
+// State shared between the poller thread and the UI.
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Loading,
+    Fresh,
+    Stale,
+    Unauthorized,
+}
+
+struct Shared {
+    kind: Kind,
+    days: Vec<DayTotal>,
+    snapshots: Vec<Snapshot>,
+    last_ok: Option<OffsetDateTime>,
+    error: Option<String>,
+}
+
+enum Cmd {
+    Refresh,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Poller thread: the only place that does I/O.
+
+fn spawn_poller(
+    ctx: egui::Context,
+    shared: Arc<Mutex<Shared>>,
+    commands: mpsc::Receiver<Cmd>,
+    db_path: std::path::PathBuf,
+) {
+    std::thread::spawn(move || {
+        let store = match Store::open(&db_path) {
+            Ok(store) => store,
+            Err(e) => {
+                fail(&shared, Kind::Stale, format!("cannot open database: {e}"));
+                ctx.request_repaint();
+                return;
+            }
+        };
+        // Show cached numbers straight away, marked stale until the first poll succeeds.
+        publish(&store, &shared, Kind::Stale, None, None);
+        ctx.request_repaint();
+
+        let mut api: Option<GithubApi> = None;
+        loop {
+            if api.is_none() {
+                match token::load() {
+                    Err(_) => needs_token(&shared, "No GitHub token stored yet."),
+                    Ok(t) => match GithubApi::connect(t) {
+                        Ok(a) => api = Some(a),
+                        Err(ApiError::Unauthorized) => {
+                            needs_token(&shared, "GitHub rejected the stored token.")
+                        }
+                        Err(ApiError::Transient(m)) => fail(&shared, Kind::Stale, m),
+                    },
+                }
+            }
+            if let Some(a) = &api {
+                let now = OffsetDateTime::now_utc();
+                match refresh(&store, a, now) {
+                    Ok(_) => publish(&store, &shared, Kind::Fresh, Some(now), None),
+                    Err(RefreshError::Api(ApiError::Unauthorized)) => {
+                        api = None;
+                        needs_token(&shared, "GitHub rejected the stored token.");
+                    }
+                    Err(RefreshError::Api(ApiError::Transient(m))) => {
+                        publish(&store, &shared, Kind::Stale, None, Some(m))
+                    }
+                    Err(RefreshError::Store(e)) => {
+                        publish(&store, &shared, Kind::Stale, None, Some(e.to_string()))
+                    }
+                }
+            }
+            ctx.request_repaint();
+
+            match commands.recv_timeout(POLL_EVERY) {
+                Ok(Cmd::Refresh) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    });
+}
+
+/// Copy the current month's stored data into the shared state.
+fn publish(
+    store: &Store,
+    shared: &Mutex<Shared>,
+    kind: Kind,
+    ok_at: Option<OffsetDateTime>,
+    error: Option<String>,
+) {
+    let now = OffsetDateTime::now_utc();
+    let days = store
+        .days_in_month(now.year(), now.month())
+        .unwrap_or_default();
+    let snapshots = store
+        .snapshots_between(
+            now.date().midnight().assume_utc(),
+            now.date().midnight().assume_utc() + TimeDuration::days(1),
+        )
+        .unwrap_or_default();
+    let mut s = shared.lock().unwrap();
+    // Nothing stored and nothing fetched: there is nothing to call stale.
+    s.kind = if kind == Kind::Stale && days.is_empty() {
+        Kind::Loading
+    } else {
+        kind
+    };
+    s.days = days;
+    s.snapshots = snapshots;
+    if ok_at.is_some() {
+        s.last_ok = ok_at;
+    }
+    s.error = error;
+}
+
+fn needs_token(shared: &Mutex<Shared>, why: &str) {
+    let mut s = shared.lock().unwrap();
+    s.kind = Kind::Unauthorized;
+    s.error = Some(why.to_string());
+}
+
+fn fail(shared: &Mutex<Shared>, kind: Kind, message: String) {
+    let mut s = shared.lock().unwrap();
+    s.kind = if s.days.is_empty() {
+        Kind::Loading
+    } else {
+        kind
+    };
+    s.error = Some(message);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Derived numbers.
+
+struct Summary {
+    used: f64,
+    pace_now: f64,
+    status: Status,
+}
+
+fn summarise(allowance: f64, days: &[DayTotal], now: OffsetDateTime) -> Summary {
+    let used: f64 = days.iter().map(|d| d.credits).sum();
+    let days_in_month = f64::from(now.month().length(now.year()));
+    let elapsed = f64::from(now.day() - 1)
+        + (now - now.date().midnight().assume_utc()).as_seconds_f64() / 86_400.0;
+    let pace_now = allowance / days_in_month * elapsed;
+    Summary {
+        used,
+        pace_now,
+        status: status(allowance, used, pace_now),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The egui app.
+
+struct App {
+    tray: TrayIcon,
+    shared: Arc<Mutex<Shared>>,
+    commands: Sender<Cmd>,
+    tray_click: Arc<Mutex<Option<Rect>>>,
+    allowance: f64,
+    local_offset: UtcOffset,
+
+    visible: bool,
+    was_focused: bool,
+    hidden_at: Option<Instant>,
+    tab: Tab,
+    last_title: String,
+    token_input: String,
+    token_message: Option<String>,
+}
+
+impl App {
+    fn hide(&mut self, ctx: &egui::Context) {
+        self.visible = false;
+        self.hidden_at = Some(Instant::now());
+        self.was_focused = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+
+    fn show_below(&mut self, ctx: &egui::Context, rect: Rect) {
+        let ppp = ctx.pixels_per_point();
+        let icon_centre_x = (rect.position.x + f64::from(rect.size.width) / 2.0) as f32 / ppp;
+        let below = (rect.position.y + f64::from(rect.size.height)) as f32 / ppp + 4.0;
+        let mut x = icon_centre_x - WINDOW.x / 2.0;
+        if let Some(screen) = ctx.input(|i| i.viewport().monitor_size) {
+            x = x.clamp(8.0, (screen.x - WINDOW.x - 8.0).max(8.0));
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, below)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.visible = true;
+    }
+
+    fn freshness(&self, now: OffsetDateTime) -> (Freshness, Summary, Kind) {
+        let s = self.shared.lock().unwrap();
+        let days = this_month(&s.days, now);
+        let summary = summarise(self.allowance, &days, now);
+        let freshness = match s.kind {
+            Kind::Loading => Freshness::Loading,
+            Kind::Unauthorized => Freshness::Unauthorized,
+            Kind::Fresh => Freshness::Fresh(summary.status),
+            Kind::Stale => Freshness::Stale(summary.status),
+        };
+        (freshness, summary, s.kind)
+    }
+}
+
+fn this_month(days: &[DayTotal], now: OffsetDateTime) -> Vec<DayTotal> {
+    days.iter()
+        .filter(|d| d.date.year() == now.year() && d.date.month() == now.month())
+        .copied()
+        .collect()
+}
+
+impl eframe::App for App {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0] // transparent, so our rounded panel is the only thing visible
+    }
+
+    // Runs even while the window is hidden; woken by request_repaint() from other threads.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let now = OffsetDateTime::now_utc();
+
+        let (freshness, _, _) = self.freshness(now);
+        let title = menubar_text(self.allowance, &freshness);
+        if title != self.last_title {
+            self.tray.set_title(Some(&title));
+            self.last_title = title;
+        }
+
+        let click = self.tray_click.lock().unwrap().take();
+        if let Some(rect) = click {
+            // The click that dismissed the window (by taking focus away) must not reopen it.
+            let just_dismissed = self
+                .hidden_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(300));
+            if self.visible {
+                self.hide(ctx);
+            } else if !just_dismissed {
+                self.show_below(ctx, rect);
+            }
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let now = OffsetDateTime::now_utc();
+
+        // Hide on Esc, on the close button, or when focus moves elsewhere.
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.hide(&ctx);
+            return;
+        }
+        if self.was_focused && !focused {
+            self.hide(&ctx);
+            return;
+        }
+        self.was_focused = focused;
+        ctx.request_repaint_after(Duration::from_secs(30)); // keep "updated … ago" fresh
+
+        let (freshness, summary, kind) = self.freshness(now);
+        let (days, snapshots, last_ok, error) = {
+            let s = self.shared.lock().unwrap();
+            (
+                this_month(&s.days, now),
+                s.snapshots.clone(),
+                s.last_ok,
+                s.error.clone(),
+            )
+        };
+
+        let frame = egui::Frame::NONE
+            .fill(ui.visuals().panel_fill)
+            .stroke(ui.visuals().window_stroke)
+            .corner_radius(12.0)
+            .inner_margin(14.0);
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (tab, name) in [
+                    (Tab::Today, "Today"),
+                    (Tab::Week, "Week"),
+                    (Tab::Month, "Month"),
+                ] {
+                    ui.selectable_value(&mut self.tab, tab, name);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("↻").on_hover_text("Refresh now").clicked() {
+                        let _ = self.commands.send(Cmd::Refresh);
+                    }
+                });
+            });
+            ui.add_space(6.0);
+
+            if kind == Kind::Unauthorized {
+                self.token_form(ui, error.as_deref());
+                return;
+            }
+
+            let data = tab_chart(self.tab, now, self.allowance, &days, &snapshots);
+            plot(ui, self.tab, now, self.local_offset, &data);
+            ui.add_space(8.0);
+            self.footer(ui, &freshness, &summary, last_ok, error.as_deref(), now);
+        });
+    }
+}
+
+impl App {
+    fn token_form(&mut self, ui: &mut egui::Ui, why: Option<&str>) {
+        ui.add_space(20.0);
+        ui.heading("GitHub token needed");
+        if let Some(why) = why {
+            ui.label(why);
+        }
+        ui.label("Create a fine-grained token with Account → Plan: read-only, then paste it here.");
+        ui.add_space(8.0);
+        let edit = ui.add(
+            egui::TextEdit::singleline(&mut self.token_input)
+                .password(true)
+                .desired_width(f32::INFINITY)
+                .hint_text("github_pat_…"),
+        );
+        let submit = ui.button("Save token").clicked()
+            || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+        if submit {
+            match token::save(&self.token_input) {
+                Ok(_) => {
+                    self.token_input.clear();
+                    self.token_message = None;
+                    let _ = self.commands.send(Cmd::Refresh);
+                }
+                Err(e) => self.token_message = Some(e),
+            }
+        }
+        if let Some(message) = &self.token_message {
+            ui.colored_label(RED, message);
+        }
+    }
+
+    fn footer(
+        &self,
+        ui: &mut egui::Ui,
+        freshness: &Freshness,
+        summary: &Summary,
+        last_ok: Option<OffsetDateTime>,
+        error: Option<&str>,
+        now: OffsetDateTime,
+    ) {
+        ui.horizontal(|ui| {
+            ui.label(format!("Used {:.0}", summary.used));
+            ui.separator();
+            ui.colored_label(
+                if summary.status.over_allowance {
+                    RED
+                } else {
+                    ui.visuals().text_color()
+                },
+                format!("Left {:.0}", summary.status.remaining.round() + 0.0),
+            );
+            ui.separator();
+            ui.colored_label(BLUE, format!("Plan now {:.0}", summary.pace_now));
+        });
+        let ago = last_ok.map_or("not yet".to_string(), |t| ago(now - t));
+        match freshness {
+            Freshness::Stale(_) | Freshness::Loading => {
+                ui.colored_label(
+                    RED,
+                    format!(
+                        "⚠ stale, updated {ago}{}",
+                        error.map(|e| format!(" ({e})")).unwrap_or_default()
+                    ),
+                );
+            }
+            _ => {
+                ui.weak(format!("updated {ago}"));
+            }
+        }
+    }
+}
+
+fn ago(d: TimeDuration) -> String {
+    let secs = d.whole_seconds().max(0);
+    match secs {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min ago", secs / 60),
+        _ => format!("{} h ago", secs / 3600),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Plot.
+
+fn points(samples: &[chart::Sample]) -> PlotPoints<'static> {
+    PlotPoints::from(samples.iter().map(|s| [s.x, s.y]).collect::<Vec<_>>())
+}
+
+fn plot(ui: &mut egui::Ui, tab: Tab, now: OffsetDateTime, offset: UtcOffset, data: &ChartData) {
+    let month_start = Date::from_calendar_date(now.year(), now.month(), 1).unwrap();
+    let offset_hours = f64::from(offset.whole_seconds()) / 3600.0;
+
+    let spacer = match tab {
+        Tab::Today => uniform_grid_spacer(|_| [0.25, 1.0 / 24.0 * 3.0, 1.0 / 24.0]),
+        Tab::Week => uniform_grid_spacer(|_| [1.0, 1.0, 1.0]),
+        Tab::Month => uniform_grid_spacer(|_| [7.0, 1.0, 1.0]),
+    };
+    let formatter = move |mark: GridMark, _: &RangeInclusive<f64>| match tab {
+        Tab::Today => {
+            let hour = ((mark.value - mark.value.floor()) * 24.0 + offset_hours).rem_euclid(24.0);
+            format!("{:02}:00", hour.round() as i64 % 24)
+        }
+        Tab::Week => {
+            let date = month_start + TimeDuration::days(mark.value.floor() as i64);
+            format!("{} {}", &date.weekday().to_string()[..3], date.day())
+        }
+        Tab::Month => format!("{}", mark.value.floor() as i64 + 1),
+    };
+
+    Plot::new("usage")
+        .height(190.0)
+        .allow_zoom(false)
+        .allow_drag(false)
+        .allow_scroll(false)
+        .allow_boxed_zoom(false)
+        .allow_double_click_reset(false)
+        .include_y(0.0)
+        .x_grid_spacer(spacer)
+        .x_axis_formatter(formatter)
+        .label_formatter(|pos| match pos {
+            egui_plot::HoverPosition::NearDataPoint {
+                plot_name,
+                position,
+                ..
+            } => Some(format!("{plot_name}: {:.0} credits", position.y)),
+            egui_plot::HoverPosition::Elsewhere { .. } => None,
+        })
+        .show(ui, |plot_ui| {
+            plot_ui.line(Line::new("plan", points(&data.pace)).color(BLUE).width(2.0));
+            for seg in &data.usage {
+                let color = if seg.over { RED } else { GREEN };
+                plot_ui.line(
+                    Line::new("usage", points(&seg.points))
+                        .color(color)
+                        .width(2.5),
+                );
+            }
+        });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Startup.
+
+pub fn run() -> Result<(), String> {
+    // Must happen before any thread is spawned: the local offset can't be read safely afterwards.
+    let local_offset = UtcOffset::current_local_offset().unwrap_or(UtcOffset::UTC);
+
+    let db_path = default_db_path().map_err(|e| e.to_string())?;
+    let dir = db_path.parent().expect("db path has a parent");
+    let config = Config::load_or_create(dir).map_err(|e| e.to_string())?;
+
+    let mut options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size(WINDOW)
+            .with_visible(false)
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_has_shadow(true)
+            .with_resizable(false)
+            .with_always_on_top(),
+        ..Default::default()
+    };
+    options.event_loop_builder = Some(Box::new(|builder| {
+        // Menubar-only: no Dock icon, no Cmd-Tab entry.
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        builder.with_activation_policy(ActivationPolicy::Accessory);
+    }));
+
+    eframe::run_native(
+        "copilot-meter",
+        options,
+        Box::new(move |cc| {
+            // Built inside the running event loop, on the main thread (macOS requirement).
+            let refresh_item = MenuItem::new("Refresh now", true, None);
+            let quit_item = MenuItem::new("Quit", true, None);
+            let menu = Menu::new();
+            menu.append_items(&[&refresh_item, &quit_item])
+                .map_err(|e| e.to_string())?;
+            let (refresh_id, quit_id) = (refresh_item.id().clone(), quit_item.id().clone());
+
+            let tray = TrayIconBuilder::new()
+                .with_title("?")
+                .with_tooltip("Copilot credits")
+                .with_menu(Box::new(menu))
+                .with_menu_on_left_click(false)
+                .build()
+                .map_err(|e| e.to_string())?;
+
+            let shared = Arc::new(Mutex::new(Shared {
+                kind: Kind::Loading,
+                days: Vec::new(),
+                snapshots: Vec::new(),
+                last_ok: None,
+                error: None,
+            }));
+            let (tx, rx) = mpsc::channel();
+
+            let tray_click = Arc::new(Mutex::new(None));
+            let (click, ctx) = (tray_click.clone(), cc.egui_ctx.clone());
+            TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+                if let TrayIconEvent::Click {
+                    rect,
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    *click.lock().unwrap() = Some(rect);
+                    ctx.request_repaint();
+                }
+            }));
+
+            let refresh_tx = tx.clone();
+            MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+                if event.id == quit_id {
+                    std::process::exit(0);
+                } else if event.id == refresh_id {
+                    let _ = refresh_tx.send(Cmd::Refresh);
+                }
+            })));
+
+            spawn_poller(cc.egui_ctx.clone(), shared.clone(), rx, db_path);
+
+            Ok(Box::new(App {
+                tray,
+                shared,
+                commands: tx,
+                tray_click,
+                allowance: config.monthly_allowance_credits,
+                local_offset,
+                visible: false,
+                was_focused: false,
+                hidden_at: None,
+                tab: Tab::Month,
+                last_title: "?".into(),
+                token_input: String::new(),
+                token_message: None,
+            }))
+        }),
+    )
+    .map_err(|e| e.to_string())
+}
