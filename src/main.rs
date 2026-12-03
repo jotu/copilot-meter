@@ -96,10 +96,7 @@ fn fetch(fixture: Option<&str>) -> Result<(), String> {
             "/users/{login}/settings/billing/premium_request/usage?year={year}&month={month}&day={day}"
         );
         let raw = get(&token, &path)?;
-        let gross: f64 = raw["usageItems"]
-            .as_array()
-            .map(|items| items.iter().filter_map(|i| i["grossQuantity"].as_f64()).sum())
-            .unwrap_or(0.0);
+        let gross = copilot_meter::usage::parse_day(&raw);
         total += gross;
         println!("{year}-{month:02}-{day:02}  gross={gross:>8.2}  cumulative={total:>8.2}");
         days.insert(format!("{year}-{month:02}-{day:02}"), raw);
