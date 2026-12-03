@@ -181,3 +181,61 @@ pub fn project(used: f64, now: time::OffsetDateTime) -> Option<Projection> {
         ],
     })
 }
+
+/// Dates covered by a tab, as `(first, end_exclusive)`. Weeks are clipped to their month.
+pub fn period(tab: Tab, date: time::Date) -> (time::Date, time::Date) {
+    let first_of_next_month = || {
+        let (year, month) = match date.month() {
+            time::Month::December => (date.year() + 1, time::Month::January),
+            m => (date.year(), m.next()),
+        };
+        time::Date::from_calendar_date(year, month, 1).expect("first of a month is valid")
+    };
+    match tab {
+        Tab::Today => (date, date + time::Duration::days(1)),
+        Tab::Month => (
+            date.replace_day(1).expect("day 1 is valid"),
+            first_of_next_month(),
+        ),
+        Tab::Week => {
+            let monday =
+                date - time::Duration::days(i64::from(date.weekday().number_days_from_monday()));
+            let first = if monday.month() == date.month() {
+                monday
+            } else {
+                date.replace_day(1).expect("day 1 is valid")
+            };
+            let end = (monday + time::Duration::days(7)).min(first_of_next_month());
+            (first, end)
+        }
+    }
+}
+
+/// One row of the per-model breakdown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelShare {
+    pub name: String,
+    pub credits: f64,
+    /// Fraction of the period's total, 0..=1.
+    pub share: f64,
+}
+
+/// Largest `top` models (input is largest first), the rest lumped into "Other".
+pub fn model_shares(models: &[crate::usage::ModelUsage], top: usize) -> Vec<ModelShare> {
+    let total: f64 = models.iter().map(|m| m.credits).sum();
+    let row = |name: &str, credits: f64| ModelShare {
+        name: name.into(),
+        credits,
+        share: credits / total,
+    };
+    let mut rows: Vec<ModelShare> = models
+        .iter()
+        .take(top)
+        .map(|m| row(&m.model, m.credits))
+        .collect();
+    if models.len() > top {
+        let rest: f64 = models[top..].iter().map(|m| m.credits).sum();
+        rows.push(row("Other", rest));
+    }
+    rows
+}
