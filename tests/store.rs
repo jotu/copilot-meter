@@ -96,3 +96,93 @@ fn data_survives_reopening_the_file() {
         }]
     );
 }
+
+#[test]
+fn models_are_summed_per_model_over_a_date_range_largest_first() {
+    use common::dec;
+    use copilot_meter::usage::ModelUsage;
+    let m = |name: &str, credits: f64| ModelUsage {
+        model: name.into(),
+        credits,
+    };
+
+    let store = Store::open_in_memory().unwrap();
+    for (d, models) in [
+        (1, vec![m("A", 1.0), m("B", 10.0)]),
+        (2, vec![m("A", 2.0)]),
+        (3, vec![m("A", 100.0)]), // outside the range below
+    ] {
+        store
+            .save_day(dec(d), models.iter().map(|x| x.credits).sum(), true)
+            .unwrap();
+        store.save_day_models(dec(d), &models).unwrap();
+    }
+    // Saving again replaces that day's rows instead of adding to them.
+    store.save_day_models(dec(2), &[m("A", 2.0)]).unwrap();
+
+    assert_eq!(
+        store.models_between(dec(1), dec(3)).unwrap(),
+        vec![m("B", 10.0), m("A", 3.0)]
+    );
+}
+
+#[test]
+fn only_settled_days_with_models_count_as_complete() {
+    use common::dec;
+    let store = Store::open_in_memory().unwrap();
+    store.save_day(dec(1), 1.0, true).unwrap(); // settled but no models yet
+    store.save_day(dec(2), 1.0, true).unwrap();
+    store.save_day_models(dec(2), &[]).unwrap(); // settled, models fetched (none used)
+    store.save_day(dec(3), 1.0, false).unwrap();
+    store.save_day_models(dec(3), &[]).unwrap(); // models fetched but the day isn't settled
+
+    let complete = store.complete_days(2026, time::Month::December).unwrap();
+
+    assert_eq!(
+        complete.iter().map(|d| d.date).collect::<Vec<_>>(),
+        vec![dec(2)]
+    );
+}
+
+#[test]
+fn a_database_created_before_models_existed_is_upgraded_in_place() {
+    use common::dec;
+    let path =
+        std::env::temp_dir().join(format!("copilot-meter-old-{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    {
+        let old = rusqlite::Connection::open(&path).unwrap();
+        old.execute_batch(
+            "CREATE TABLE days (date TEXT PRIMARY KEY, credits REAL NOT NULL, is_final INTEGER NOT NULL);
+             CREATE TABLE snapshots (at_unix INTEGER NOT NULL, month_total REAL NOT NULL);
+             INSERT INTO days VALUES ('2026-12-01', 5.0, 1);",
+        )
+        .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+
+    // Old data is kept, but it is not "complete" until its models have been fetched.
+    assert_eq!(
+        store
+            .days_in_month(2026, time::Month::December)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        store
+            .complete_days(2026, time::Month::December)
+            .unwrap()
+            .is_empty()
+    );
+    store.save_day_models(dec(1), &[]).unwrap();
+    assert_eq!(
+        store
+            .complete_days(2026, time::Month::December)
+            .unwrap()
+            .len(),
+        1
+    );
+    let _ = std::fs::remove_file(&path);
+}

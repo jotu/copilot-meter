@@ -1,6 +1,7 @@
 use time::{Date, OffsetDateTime};
 
 use crate::store::Store;
+use crate::usage::ModelUsage;
 
 /// Why a billing API call failed.
 #[derive(Debug, Clone, PartialEq)]
@@ -13,8 +14,8 @@ pub enum ApiError {
 
 /// The billing API, as seen by the poller.
 pub trait UsageApi {
-    /// Gross credits used on one UTC day.
-    fn fetch_day(&self, date: Date) -> Result<f64, ApiError>;
+    /// Gross credits used on one UTC day, per model.
+    fn fetch_day(&self, date: Date) -> Result<Vec<ModelUsage>, ApiError>;
 }
 
 #[derive(Debug)]
@@ -33,10 +34,9 @@ pub fn refresh(
     let today = now.date();
 
     let cached: std::collections::HashMap<Date, f64> = store
-        .days_in_month(today.year(), today.month())
+        .complete_days(today.year(), today.month())
         .map_err(RefreshError::Store)?
         .into_iter()
-        .filter(|d| d.is_final)
         .map(|d| (d.date, d.credits))
         .collect();
 
@@ -47,20 +47,24 @@ pub fn refresh(
             .replace_day(day)
             .expect("day of month so far is valid");
         match cached.get(&date) {
-            Some(&credits) => days.push((date, credits, false)),
+            Some(&credits) => days.push((date, credits, None)),
             None => {
-                let credits = api.fetch_day(date).map_err(RefreshError::Api)?;
-                days.push((date, credits, true));
+                let models = api.fetch_day(date).map_err(RefreshError::Api)?;
+                let credits = models.iter().map(|m| m.credits).sum::<f64>() + 0.0;
+                days.push((date, credits, Some(models)));
             }
         }
     }
 
     let mut total = 0.0;
     for (date, credits, fetched) in days {
-        if fetched {
+        if let Some(models) = fetched {
             let is_final = (today - date).whole_days() >= 2;
             store
                 .save_day(date, credits, is_final)
+                .map_err(RefreshError::Store)?;
+            store
+                .save_day_models(date, &models)
                 .map_err(RefreshError::Store)?;
         }
         total += credits;

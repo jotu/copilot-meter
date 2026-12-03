@@ -4,7 +4,7 @@ use serde_json::Value;
 use time::Date;
 
 use crate::refresh::{ApiError, UsageApi};
-use crate::usage::parse_day;
+use crate::usage::{ModelUsage, parse_models};
 
 const API: &str = "https://api.github.com";
 
@@ -26,7 +26,7 @@ impl GithubApi {
 }
 
 impl UsageApi for GithubApi {
-    fn fetch_day(&self, date: Date) -> Result<f64, ApiError> {
+    fn fetch_day(&self, date: Date) -> Result<Vec<ModelUsage>, ApiError> {
         let path = format!(
             "/users/{}/settings/billing/premium_request/usage?year={}&month={}&day={}",
             self.login,
@@ -34,7 +34,7 @@ impl UsageApi for GithubApi {
             u8::from(date.month()),
             date.day()
         );
-        Ok(parse_day(&get(&self.token, &path)?))
+        Ok(parse_models(&get(&self.token, &path)?))
     }
 }
 

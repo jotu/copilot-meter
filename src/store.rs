@@ -2,6 +2,8 @@ use std::path::Path;
 
 use time::{Date, OffsetDateTime};
 
+use crate::usage::ModelUsage;
+
 pub type Result<T> = rusqlite::Result<T>;
 
 /// A month-to-date reading taken at a point in time.
@@ -34,7 +36,14 @@ const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS days (
         date     TEXT PRIMARY KEY,
         credits  REAL NOT NULL,
-        is_final INTEGER NOT NULL
+        is_final INTEGER NOT NULL,
+        models_saved INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS day_models (
+        date    TEXT NOT NULL,
+        model   TEXT NOT NULL,
+        credits REAL NOT NULL,
+        PRIMARY KEY (date, model)
     );
 ";
 
@@ -57,6 +66,15 @@ impl Store {
 
     fn init(conn: rusqlite::Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
+        // Databases from before per-model data existed lack this column.
+        let has_column = conn
+            .prepare("SELECT 1 FROM pragma_table_info('days') WHERE name = 'models_saved'")?
+            .exists([])?;
+        if !has_column {
+            conn.execute_batch(
+                "ALTER TABLE days ADD COLUMN models_saved INTEGER NOT NULL DEFAULT 0",
+            )?;
+        }
         Ok(Self { conn })
     }
 
@@ -92,18 +110,58 @@ impl Store {
     pub fn save_day(&self, date: Date, credits: f64, is_final: bool) -> Result<()> {
         self.conn.execute(
             "INSERT INTO days (date, credits, is_final) VALUES (?1, ?2, ?3)
-             ON CONFLICT(date) DO UPDATE SET credits = excluded.credits, is_final = excluded.is_final",
+             ON CONFLICT(date) DO UPDATE SET credits = excluded.credits, is_final = excluded.is_final,
+                                             models_saved = 0",
             (iso(date), credits, is_final),
         )?;
         Ok(())
     }
 
+    /// Replace the per-model usage of a day. Call after [`Store::save_day`] for that day.
+    pub fn save_day_models(&self, date: Date, models: &[ModelUsage]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let date = iso(date);
+        tx.execute("DELETE FROM day_models WHERE date = ?1", [&date])?;
+        for m in models {
+            tx.execute(
+                "INSERT INTO day_models (date, model, credits) VALUES (?1, ?2, ?3)",
+                (&date, &m.model, m.credits),
+            )?;
+        }
+        tx.execute("UPDATE days SET models_saved = 1 WHERE date = ?1", [&date])?;
+        tx.commit()
+    }
+
+    /// Per-model credits for days with `from <= date < to`, largest first.
+    pub fn models_between(&self, from: Date, to: Date) -> Result<Vec<ModelUsage>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT model, SUM(credits) AS total FROM day_models
+             WHERE date >= ?1 AND date < ?2 GROUP BY model ORDER BY total DESC, model",
+        )?;
+        let rows = stmt.query_map((iso(from), iso(to)), |row| {
+            Ok(ModelUsage {
+                model: row.get(0)?,
+                credits: row.get(1)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Settled days of a month whose models are stored too: the ones that never need refetching.
+    pub fn complete_days(&self, year: i32, month: time::Month) -> Result<Vec<DayTotal>> {
+        Ok(self.days_where(year, month, "AND is_final = 1 AND models_saved = 1")?)
+    }
+
     /// Stored day totals for a month, oldest first.
     pub fn days_in_month(&self, year: i32, month: time::Month) -> Result<Vec<DayTotal>> {
+        self.days_where(year, month, "")
+    }
+
+    fn days_where(&self, year: i32, month: time::Month, extra: &str) -> Result<Vec<DayTotal>> {
         let prefix = format!("{year:04}-{:02}-%", u8::from(month));
-        let mut stmt = self
-            .conn
-            .prepare("SELECT date, credits, is_final FROM days WHERE date LIKE ?1 ORDER BY date")?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT date, credits, is_final FROM days WHERE date LIKE ?1 {extra} ORDER BY date"
+        ))?;
         let rows = stmt.query_map([prefix], |row| {
             let text: String = row.get(0)?;
             Ok(DayTotal {
