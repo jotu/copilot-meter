@@ -4,7 +4,7 @@
 //!   pbpaste | copilot-meter set-token      store PAT in the macOS Keychain
 //!   copilot-meter fetch [fixture.json]     print per-day totals for this UTC month;
 //!                                          optionally save scrubbed raw JSON
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -32,13 +32,28 @@ fn entry() -> Result<keyring::Entry, String> {
 
 fn set_token() -> Result<(), String> {
     let mut buf = String::new();
-    std::io::stdin().read_to_string(&mut buf).map_err(|e| e.to_string())?;
+    if std::io::stdin().is_terminal() {
+        eprint!("Paste GitHub PAT (input hidden), then press Enter: ");
+        stty("-echo");
+        let read = std::io::stdin().read_line(&mut buf);
+        stty("echo");
+        eprintln!();
+        read.map_err(|e| e.to_string())?;
+    } else {
+        std::io::stdin().read_to_string(&mut buf).map_err(|e| e.to_string())?;
+    }
     let token = buf.trim();
     if token.is_empty() {
         return Err("empty token on stdin (try: pbpaste | copilot-meter set-token)".into());
     }
+    if !["github_pat_", "ghp_"].iter().any(|p| token.starts_with(p)) {
+        return Err(format!(
+            "stdin is not a GitHub token, refusing to store it: {}",
+            describe(token)
+        ));
+    }
     entry()?.set_password(token).map_err(|e| e.to_string())?;
-    println!("token stored in Keychain ({SERVICE}/{ACCOUNT})");
+    println!("stored in Keychain ({SERVICE}/{ACCOUNT}): {}", describe(token));
     Ok(())
 }
 
@@ -65,7 +80,8 @@ fn get(token: &str, path: &str) -> Result<Value, String> {
 
 fn fetch(fixture: Option<&str>) -> Result<(), String> {
     let token = entry()?.get_password().map_err(|e| format!("no token in Keychain: {e}"))?;
-    let login = get(&token, "/user")?["login"]
+    let login = get(&token, "/user")
+        .map_err(|e| format!("{e}\n  stored token: {}", describe(&token)))?["login"]
         .as_str()
         .ok_or("no login in /user response")?
         .to_string();
@@ -106,4 +122,21 @@ fn scrub(v: Value, login: &str) -> Value {
         Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| (k, scrub(x, login))).collect()),
         other => other,
     }
+}
+
+/// Describe a token without revealing it: kind prefix and length only.
+fn describe(token: &str) -> String {
+    let kind = ["github_pat_", "ghp_", "gho_", "ghs_", "ghu_"]
+        .iter()
+        .find(|p| token.starts_with(**p))
+        .copied()
+        .unwrap_or("unrecognised prefix");
+    format!("{kind}… ({} chars; fine-grained PATs are ~93)", token.len())
+}
+
+fn stty(arg: &str) {
+    let _ = std::process::Command::new("stty")
+        .arg(arg)
+        .stdin(std::process::Stdio::inherit())
+        .status();
 }

@@ -1,0 +1,69 @@
+{
+  "2026-12-01": {
+    "timePeriod": {
+      "day": 1,
+      "month": 12,
+      "year": 2026
+    },
+    "usageItems": [],
+    "user": "octocat"
+  },
+  "2026-12-02": {
+    "timePeriod": {
+      "day": 2,
+      "month": 12,
+      "year": 2026
+    },
+    "usageItems": [],
+    "user": "octocat"
+  },
+  "2026-12-03": {
+    "timePeriod": {
+      "day": 3,
+      "month": 12,
+      "year": 2026
+    },
+    "usageItems": [
+      {
+        "discountAmount": 1.6744478,
+        "discountQuantity": 167.44478,
+        "grossAmount": 1.6744478,
+        "grossQuantity": 167.44478,
+        "model": "Claude Opus 5.5",
+        "netAmount": 0.0,
+        "netQuantity": 0.0,
+        "pricePerUnit": 0.01,
+        "product": "Copilot",
+        "sku": "Copilot AI Credits",
+        "unitType": "ai-credits"
+      },
+      {
+        "discountAmount": 0.4121636,
+        "discountQuantity": 41.21636,
+        "grossAmount": 0.4121636,
+        "grossQuantity": 41.21636,
+        "model": "Claude Sonnet 5.5",
+        "netAmount": 0.0,
+        "netQuantity": 0.0,
+        "pricePerUnit": 0.01,
+        "product": "Copilot",
+        "sku": "Copilot AI Credits",
+        "unitType": "ai-credits"
+      },
+      {
+        "discountAmount": 0.04824515,
+        "discountQuantity": 4.824515,
+        "grossAmount": 0.04824515,
+        "grossQuantity": 4.824515,
+        "model": "GPT-6.1 Terra",
+        "netAmount": 0.0,
+        "netQuantity": 0.0,
+        "pricePerUnit": 0.01,
+        "product": "Copilot",
+        "sku": "Copilot AI Credits",
+        "unitType": "ai-credits"
+      }
+    ],
+    "user": "octocat"
+  }
+}
