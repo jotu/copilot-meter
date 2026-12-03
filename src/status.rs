@@ -10,5 +10,9 @@ pub struct Status {
 }
 
 pub fn status(allowance: f64, used: f64, pace_now: f64) -> Status {
-    Status { remaining: allowance - used, over_pace: used > pace_now, over_allowance: used > allowance }
+    Status {
+        remaining: allowance - used,
+        over_pace: used > pace_now,
+        over_allowance: used > allowance,
+    }
 }

@@ -11,6 +11,15 @@ pub struct Snapshot {
     pub month_total: f64,
 }
 
+/// The credit total for one UTC day.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DayTotal {
+    pub date: Date,
+    pub credits: f64,
+    /// True when the total was fetched after the day had settled, so it never needs refetching.
+    pub is_final: bool,
+}
+
 /// Local SQLite persistence for snapshots and finished-day totals.
 pub struct Store {
     conn: rusqlite::Connection,
@@ -23,8 +32,9 @@ const SCHEMA: &str = "
     );
     CREATE INDEX IF NOT EXISTS snapshots_at ON snapshots (at_unix);
     CREATE TABLE IF NOT EXISTS days (
-        date    TEXT PRIMARY KEY,
-        credits REAL NOT NULL
+        date     TEXT PRIMARY KEY,
+        credits  REAL NOT NULL,
+        is_final INTEGER NOT NULL
     );
 ";
 
@@ -51,7 +61,11 @@ impl Store {
     }
 
     /// Snapshots with `from <= at < to`, oldest first.
-    pub fn snapshots_between(&self, from: OffsetDateTime, to: OffsetDateTime) -> Result<Vec<Snapshot>> {
+    pub fn snapshots_between(
+        &self,
+        from: OffsetDateTime,
+        to: OffsetDateTime,
+    ) -> Result<Vec<Snapshot>> {
         let mut stmt = self.conn.prepare(
             "SELECT at_unix, month_total FROM snapshots
              WHERE at_unix >= ?1 AND at_unix < ?2 ORDER BY at_unix",
@@ -67,35 +81,51 @@ impl Store {
     }
 
     /// Insert or replace the credit total for one UTC day.
-    pub fn save_day(&self, date: Date, credits: f64) -> Result<()> {
+    pub fn save_day(&self, date: Date, credits: f64, is_final: bool) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO days (date, credits) VALUES (?1, ?2)
-             ON CONFLICT(date) DO UPDATE SET credits = excluded.credits",
-            (iso(date), credits),
+            "INSERT INTO days (date, credits, is_final) VALUES (?1, ?2, ?3)
+             ON CONFLICT(date) DO UPDATE SET credits = excluded.credits, is_final = excluded.is_final",
+            (iso(date), credits, is_final),
         )?;
         Ok(())
     }
 
     /// Stored day totals for a month, oldest first.
-    pub fn days_in_month(&self, year: i32, month: time::Month) -> Result<Vec<(Date, f64)>> {
+    pub fn days_in_month(&self, year: i32, month: time::Month) -> Result<Vec<DayTotal>> {
         let prefix = format!("{year:04}-{:02}-%", u8::from(month));
-        let mut stmt =
-            self.conn.prepare("SELECT date, credits FROM days WHERE date LIKE ?1 ORDER BY date")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT date, credits, is_final FROM days WHERE date LIKE ?1 ORDER BY date")?;
         let rows = stmt.query_map([prefix], |row| {
             let text: String = row.get(0)?;
-            Ok((parse_iso(&text), row.get(1)?))
+            Ok(DayTotal {
+                date: parse_iso(&text),
+                credits: row.get(1)?,
+                is_final: row.get(2)?,
+            })
         })?;
         rows.collect()
     }
 }
 
 fn iso(date: Date) -> String {
-    format!("{:04}-{:02}-{:02}", date.year(), u8::from(date.month()), date.day())
+    format!(
+        "{:04}-{:02}-{:02}",
+        date.year(),
+        u8::from(date.month()),
+        date.day()
+    )
 }
 
 fn parse_iso(text: &str) -> Date {
-    let mut parts = text.split('-').map(|p| p.parse::<u32>().expect("stored date is numeric"));
-    let (y, m, d) = (parts.next().unwrap(), parts.next().unwrap(), parts.next().unwrap());
+    let mut parts = text
+        .split('-')
+        .map(|p| p.parse::<u32>().expect("stored date is numeric"));
+    let (y, m, d) = (
+        parts.next().unwrap(),
+        parts.next().unwrap(),
+        parts.next().unwrap(),
+    );
     Date::from_calendar_date(y as i32, time::Month::try_from(m as u8).unwrap(), d as u8)
         .expect("stored date is valid")
 }

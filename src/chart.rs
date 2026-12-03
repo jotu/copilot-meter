@@ -30,7 +30,10 @@ pub fn chart(samples: &[Sample], allowance: f64, days_in_month: f64) -> ChartDat
         if d0 * d1 < 0.0 {
             // Strictly opposite sides: split where usage meets the pace line.
             let t = d0 / (d0 - d1);
-            let mid = Sample { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
+            let mid = Sample {
+                x: a.x + t * (b.x - a.x),
+                y: a.y + t * (b.y - a.y),
+            };
             push_interval(&mut usage, a, mid, d0 > 0.0);
             push_interval(&mut usage, mid, b, d1 > 0.0);
         } else {
@@ -38,7 +41,13 @@ pub fn chart(samples: &[Sample], allowance: f64, days_in_month: f64) -> ChartDat
         }
     }
     ChartData {
-        pace: vec![Sample { x: 0.0, y: 0.0 }, Sample { x: days_in_month, y: allowance }],
+        pace: vec![
+            Sample { x: 0.0, y: 0.0 },
+            Sample {
+                x: days_in_month,
+                y: allowance,
+            },
+        ],
         usage,
     }
 }
@@ -47,7 +56,10 @@ pub fn chart(samples: &[Sample], allowance: f64, days_in_month: f64) -> ChartDat
 fn push_interval(usage: &mut Vec<Segment>, a: Sample, b: Sample, over: bool) {
     match usage.last_mut() {
         Some(last) if last.over == over => last.points.push(b),
-        _ => usage.push(Segment { over, points: vec![a, b] }),
+        _ => usage.push(Segment {
+            over,
+            points: vec![a, b],
+        }),
     }
 }
 
@@ -57,7 +69,10 @@ pub fn month_chart(daily: &[f64], allowance: f64, days_in_month: f64) -> ChartDa
     let mut samples = vec![Sample { x: 0.0, y: 0.0 }];
     for (i, credits) in daily.iter().enumerate() {
         total += credits;
-        samples.push(Sample { x: (i + 1) as f64, y: total });
+        samples.push(Sample {
+            x: (i + 1) as f64,
+            y: total,
+        });
     }
     chart(&samples, allowance, days_in_month)
 }
@@ -69,7 +84,10 @@ pub fn window(chart: &ChartData, lo: f64, hi: f64) -> ChartData {
         usage: chart
             .usage
             .iter()
-            .map(|seg| Segment { over: seg.over, points: clip(&seg.points, lo, hi) })
+            .map(|seg| Segment {
+                over: seg.over,
+                points: clip(&seg.points, lo, hi),
+            })
             .filter(|seg| seg.points.len() > 1)
             .collect(),
     }

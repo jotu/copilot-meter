@@ -9,7 +9,10 @@ fn s(x: f64, y: f64) -> Sample {
 }
 
 fn seg(over: bool, pts: &[(f64, f64)]) -> Segment {
-    Segment { over, points: pts.iter().map(|&(x, y)| s(x, y)).collect() }
+    Segment {
+        over,
+        points: pts.iter().map(|&(x, y)| s(x, y)).collect(),
+    }
 }
 
 fn chart_of(daily: &[f64]) -> ChartData {
@@ -20,14 +23,20 @@ fn chart_of(daily: &[f64]) -> ChartData {
 fn usage_below_pace_is_one_under_segment_and_pace_spans_the_month() {
     let c = chart_of(&[0.5, 0.5]);
     assert_eq!(c.pace, vec![s(0.0, 0.0), s(30.0, 30.0)]);
-    assert_eq!(c.usage, vec![seg(false, &[(0.0, 0.0), (1.0, 0.5), (2.0, 1.0)])]);
+    assert_eq!(
+        c.usage,
+        vec![seg(false, &[(0.0, 0.0), (1.0, 0.5), (2.0, 1.0)])]
+    );
 }
 
 #[test]
 fn usage_above_pace_is_one_over_segment() {
     // Starts exactly on the pace line at x=0 (touching counts as under), then leaves it upward.
     let c = chart_of(&[5.0, 5.0]);
-    assert_eq!(c.usage, vec![seg(true, &[(0.0, 0.0), (1.0, 5.0), (2.0, 10.0)])]);
+    assert_eq!(
+        c.usage,
+        vec![seg(true, &[(0.0, 0.0), (1.0, 5.0), (2.0, 10.0)])]
+    );
 }
 
 #[test]
@@ -51,7 +60,10 @@ fn crossing_back_below_pace_splits_again() {
     assert_eq!(
         c.usage,
         vec![
-            seg(true, &[(0.0, 0.0), (1.0, 3.5), (2.0, 3.5), (3.0, 3.5), (3.5, 3.5)]),
+            seg(
+                true,
+                &[(0.0, 0.0), (1.0, 3.5), (2.0, 3.5), (3.0, 3.5), (3.5, 3.5)]
+            ),
             seg(false, &[(3.5, 3.5), (4.0, 3.5)]),
         ]
     );
@@ -60,5 +72,8 @@ fn crossing_back_below_pace_splits_again() {
 #[test]
 fn usage_exactly_on_pace_counts_as_under() {
     let c = chart_of(&[1.0, 1.0]);
-    assert_eq!(c.usage, vec![seg(false, &[(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)])]);
+    assert_eq!(
+        c.usage,
+        vec![seg(false, &[(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)])]
+    );
 }

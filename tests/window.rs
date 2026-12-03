@@ -8,11 +8,20 @@ fn dec(day: u8) -> Date {
 fn assert_close(got: &ChartData, want_pace: &[(f64, f64)], want_usage: &[(bool, Vec<(f64, f64)>)]) {
     let close = |a: &[Sample], b: &[(f64, f64)]| {
         a.len() == b.len()
-            && a.iter().zip(b).all(|(p, &(x, y))| (p.x - x).abs() < 1e-9 && (p.y - y).abs() < 1e-9)
+            && a.iter()
+                .zip(b)
+                .all(|(p, &(x, y))| (p.x - x).abs() < 1e-9 && (p.y - y).abs() < 1e-9)
     };
     let usage_ok = got.usage.len() == want_usage.len()
-        && got.usage.iter().zip(want_usage).all(|(g, (over, pts))| g.over == *over && close(&g.points, pts));
-    assert!(close(&got.pace, want_pace) && usage_ok, "got {got:#?}\nwant pace {want_pace:?}\nwant usage {want_usage:?}");
+        && got
+            .usage
+            .iter()
+            .zip(want_usage)
+            .all(|(g, (over, pts))| g.over == *over && close(&g.points, pts));
+    assert!(
+        close(&got.pace, want_pace) && usage_ok,
+        "got {got:#?}\nwant pace {want_pace:?}\nwant usage {want_usage:?}"
+    );
 }
 
 #[test]

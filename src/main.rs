@@ -40,7 +40,9 @@ fn set_token() -> Result<(), String> {
         eprintln!();
         read.map_err(|e| e.to_string())?;
     } else {
-        std::io::stdin().read_to_string(&mut buf).map_err(|e| e.to_string())?;
+        std::io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(|e| e.to_string())?;
     }
     let token = buf.trim();
     if token.is_empty() {
@@ -53,7 +55,10 @@ fn set_token() -> Result<(), String> {
         ));
     }
     entry()?.set_password(token).map_err(|e| e.to_string())?;
-    println!("stored in Keychain ({SERVICE}/{ACCOUNT}): {}", describe(token));
+    println!(
+        "stored in Keychain ({SERVICE}/{ACCOUNT}): {}",
+        describe(token)
+    );
     Ok(())
 }
 
@@ -79,7 +84,9 @@ fn get(token: &str, path: &str) -> Result<Value, String> {
 }
 
 fn fetch(fixture: Option<&str>) -> Result<(), String> {
-    let token = entry()?.get_password().map_err(|e| format!("no token in Keychain: {e}"))?;
+    let token = entry()?
+        .get_password()
+        .map_err(|e| format!("no token in Keychain: {e}"))?;
     let login = get(&token, "/user")
         .map_err(|e| format!("{e}\n  stored token: {}", describe(&token)))?["login"]
         .as_str()
@@ -116,7 +123,9 @@ fn scrub(v: Value, login: &str) -> Value {
     match v {
         Value::String(s) => Value::String(s.replace(login, "octocat")),
         Value::Array(a) => Value::Array(a.into_iter().map(|x| scrub(x, login)).collect()),
-        Value::Object(o) => Value::Object(o.into_iter().map(|(k, x)| (k, scrub(x, login))).collect()),
+        Value::Object(o) => {
+            Value::Object(o.into_iter().map(|(k, x)| (k, scrub(x, login))).collect())
+        }
         other => other,
     }
 }
