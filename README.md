@@ -1,0 +1,106 @@
+# copilot-meter
+
+A macOS menubar app that shows how much of your monthly GitHub Copilot **AI credit** allowance
+you have left, and whether you are ahead of or behind an even pace.
+
+- **Menubar:** a ring showing the share used, then `remaining/allowance`, e.g. `6684/7000`.
+  `▲` means you are above the even-pace line, `⚠` means the data is stale (last poll failed),
+  `?` means nothing has been fetched yet, `⛔` means GitHub rejected the token.
+- **Click it** for a popover with **Today / Week / Month** tabs. Each plots a blue *plan* line
+  (the allowance spread evenly over the month) and a green *used* line that turns red wherever it is
+  above plan. The Month tab adds a dashed projection to month end (from day 4). Below the chart:
+  used, plan-now and projection, plus a per-model breakdown for the selected period.
+- **Right-click** for *Refresh now* and *Quit*. Esc, a click elsewhere, or a second click on the
+  menubar item closes the popover.
+
+Everything is UTC: the allowance resets on the 1st at 00:00 UTC with no rollover, and days and
+months are bucketed in UTC. Only the Today tab's hour labels use your local time.
+
+## Requirements
+
+- macOS 12+ and a Rust toolchain.
+- A GitHub account with Copilot. The default allowance is 7,000 credits (Pro+); change it in the
+  config (below) for other plans.
+- A **fine-grained personal access token** with the read-only account permission **Plan**
+  (Settings → Developer settings → Personal access tokens → Fine-grained tokens → Account
+  permissions → Plan: Read-only). It needs no repository access.
+
+## Install
+
+```sh
+bash scripts/install.sh
+```
+
+This builds a release binary, assembles `~/Applications/Copilot Meter.app` (no Dock icon, no
+Cmd-Tab entry), signs it, and installs a LaunchAgent so it starts at login. Run it again to update.
+`bash scripts/install.sh --uninstall` removes the app and the login item; your data and token stay.
+
+Then store your token, either from the terminal:
+
+```sh
+"$HOME/Applications/Copilot Meter.app/Contents/MacOS/copilot-meter" set-token
+```
+
+or just click the menubar item: with no token it shows a password field. The token goes in the
+macOS Keychain (service `copilot-meter`, account `github-pat`). It is never written to disk by this
+app, never logged, and only sent to `api.github.com`.
+
+The first time the app reads the token, macOS asks whether to allow it. Choose **Always Allow**.
+
+### Keeping Keychain approval across updates (recommended)
+
+With the default ad-hoc signature, macOS sees every rebuild as a different app and asks about the
+Keychain item again. Sign with a stable certificate instead:
+
+1. Open **Keychain Access** → menu **Keychain Access → Certificate Assistant → Create a
+   Certificate…**
+2. Name: `Copilot Meter Dev`, Identity Type: **Self Signed Root**, Certificate Type: **Code
+   Signing**. Create it.
+3. Install with `CODESIGN_IDENTITY="Copilot Meter Dev" bash scripts/install.sh`.
+
+Approve the Keychain prompt once more after that first signed install. Later updates won't ask.
+
+## Configuration
+
+`~/Library/Application Support/copilot-meter/config.json` is created on first run:
+
+```json
+{ "monthly_allowance_credits": 7000.0 }
+```
+
+Restart the app after editing it.
+
+## How it works
+
+One background thread polls the GitHub billing API
+(`GET /users/{login}/settings/billing/premium_request/usage`) at startup, every 5 minutes, and on
+*Refresh now*. The UI thread does no I/O. Results are kept in a local SQLite database,
+`~/Library/Application Support/copilot-meter/data.sqlite`:
+
+- one row per day, with its per-model credits. Days at least two days old are final and never
+  refetched; yesterday and today always are;
+- a month-to-date snapshot after every successful poll, which gives the Today chart its shape.
+
+If a poll fails, the last known numbers stay on screen, marked stale.
+
+## Command line
+
+```sh
+copilot-meter                 # run the menubar app
+copilot-meter set-token       # store a token in the Keychain (hidden prompt)
+copilot-meter poll            # one refresh against the real API; prints month-to-date credits
+copilot-meter fetch [file]    # per-day totals; with a file, saves a scrubbed fixture
+```
+
+## Development
+
+```sh
+cargo test                    # pure logic: parsing, caching, charts, view text, icon
+cargo clippy --all-targets
+cargo run                     # debug build of the app
+```
+
+The logic lives in the library (`src/*.rs`) and is tested at a few seams: `usage` (API parsing),
+`refresh` (caching and errors, against a fake `UsageApi`), `store`, `chart`, `view` (text,
+headers, projection, model shares), and `icon`. `src/ui.rs`, `src/github.rs` and the token and
+config glue are verified by running the app.
