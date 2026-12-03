@@ -107,6 +107,9 @@ fn clip(points: &[Sample], lo: f64, hi: f64) -> Vec<Sample> {
         }
         let start = if a.x < lo { at(a, b, lo) } else { a };
         let end = if b.x > hi { at(a, b, hi) } else { b };
+        if start == end {
+            continue; // the interval only touches the window at a single point
+        }
         if out.last() != Some(&start) {
             out.push(start);
         }

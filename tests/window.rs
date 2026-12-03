@@ -61,3 +61,15 @@ fn last_week_is_clamped_to_the_month_end() {
     // Tue Dec 29 -> Mon Dec 28 (x=27) .. would be Jan 4, clamped to 31 days.
     assert_eq!(week_window(dec(29)), (27.0, 31.0));
 }
+
+#[test]
+fn a_sample_exactly_on_the_window_edge_is_not_duplicated() {
+    // Samples at x = 0, 1, 2; the window starts exactly on the sample at x = 1.
+    let full = month_chart(&[1.0, 1.0], 30.0, 30.0);
+    let w = window(&full, 1.0, 2.0);
+    assert_close(
+        &w,
+        &[(1.0, 1.0), (2.0, 2.0)],
+        &[(false, vec![(1.0, 1.0), (2.0, 2.0)])],
+    );
+}

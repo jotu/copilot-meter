@@ -33,3 +33,75 @@ pub fn menubar_text(allowance: f64, state: &Freshness) -> String {
     }
     text
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Today,
+    Week,
+    Month,
+}
+
+/// What a tab plots, built from stored day totals and today's snapshots.
+pub fn tab_chart(
+    tab: Tab,
+    now: time::OffsetDateTime,
+    allowance: f64,
+    days: &[crate::store::DayTotal],
+    snapshots: &[crate::store::Snapshot],
+) -> crate::chart::ChartData {
+    let now = now.to_offset(time::UtcOffset::UTC);
+    let days_in_month = f64::from(now.month().length(now.year()));
+    let month = || crate::chart::chart(&month_samples(now, days), allowance, days_in_month);
+    match tab {
+        Tab::Month => month(),
+        Tab::Week => {
+            let (lo, hi) = crate::chart::week_window(now.date());
+            crate::chart::window(&month(), lo, hi)
+        }
+        Tab::Today => {
+            let today = now.date();
+            let before_today: f64 = days
+                .iter()
+                .filter(|d| d.date < today)
+                .map(|d| d.credits)
+                .sum();
+            let samples = crate::intraday::today_samples(before_today, snapshots, today);
+            let (lo, hi) = crate::chart::day_window(today);
+            crate::chart::window(
+                &crate::chart::chart(&samples, allowance, days_in_month),
+                lo,
+                hi,
+            )
+        }
+    }
+}
+
+/// Cumulative samples from the month start: one per finished day, then one at `now`.
+fn month_samples(
+    now: time::OffsetDateTime,
+    days: &[crate::store::DayTotal],
+) -> Vec<crate::chart::Sample> {
+    use crate::chart::Sample;
+    let today = now.date();
+    let credits_on = |day: u8| {
+        days.iter()
+            .find(|d| d.date.day() == day)
+            .map_or(0.0, |d| d.credits)
+    };
+    let mut samples = vec![Sample { x: 0.0, y: 0.0 }];
+    let mut total = 0.0;
+    for day in 1..today.day() {
+        total += credits_on(day);
+        samples.push(Sample {
+            x: f64::from(day),
+            y: total,
+        });
+    }
+    total += credits_on(today.day());
+    let into_today = (now - today.midnight().assume_utc()).as_seconds_f64() / 86_400.0;
+    samples.push(Sample {
+        x: f64::from(today.day() - 1) + into_today,
+        y: total,
+    });
+    samples
+}
