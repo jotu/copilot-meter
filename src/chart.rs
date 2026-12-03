@@ -105,7 +105,7 @@ pub fn day_window(date: time::Date) -> (f64, f64) {
 
 /// Window `(lo, hi)` for the Monday-to-Sunday UTC week containing `date`, clamped to its month.
 pub fn week_window(date: time::Date) -> (f64, f64) {
-    let days_in_month = f64::from(time::util::days_in_year_month(date.year(), date.month()));
+    let days_in_month = f64::from(date.month().length(date.year()));
     let since_monday = f64::from(date.weekday().number_days_from_monday());
     let monday = f64::from(date.day() - 1) - since_monday;
     (monday.max(0.0), (monday + 7.0).min(days_in_month))
