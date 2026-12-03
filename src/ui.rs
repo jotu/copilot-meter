@@ -22,6 +22,8 @@ use time::{Date, Duration as TimeDuration, OffsetDateTime, UtcOffset};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{MouseButton, MouseButtonState, Rect, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
+/// The menubar ring is redrawn only when it moves by at least 1/RING_STEPS.
+const RING_STEPS: f64 = 48.0;
 const POLL_EVERY: Duration = Duration::from_secs(300);
 const WINDOW: egui::Vec2 = egui::vec2(420.0, 580.0);
 
@@ -208,6 +210,7 @@ struct App {
     hidden_at: Option<Instant>,
     tab: Tab,
     last_title: String,
+    last_ring_step: u32,
     token_input: String,
     token_message: Option<String>,
 }
@@ -264,7 +267,14 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let now = OffsetDateTime::now_utc();
 
-        let (freshness, _, _) = self.freshness(now);
+        let (freshness, summary, _) = self.freshness(now);
+        let step = ((summary.used / self.allowance).clamp(0.0, 1.0) * RING_STEPS).round() as u32;
+        if step != self.last_ring_step {
+            let _ = self
+                .tray
+                .set_icon_templated(Some(ring(f64::from(step) / RING_STEPS)));
+            self.last_ring_step = step;
+        }
         let title = menubar_text(self.allowance, &freshness);
         if title != self.last_title {
             self.tray.set_title(Some(&title));
@@ -792,6 +802,12 @@ fn plot(
         });
 }
 
+/// Menubar ring icon (36px drawn at 2x, so 18pt tall and sharp on Retina).
+fn ring(fraction: f64) -> tray_icon::Icon {
+    tray_icon::Icon::from_rgba_with_scale(copilot_meter::icon::ring_icon(fraction, 36), 36, 36, 2.0)
+        .expect("ring icon is valid RGBA")
+}
+
 // ---------------------------------------------------------------------------------------------
 // Startup.
 
@@ -833,6 +849,7 @@ pub fn run() -> Result<(), String> {
             let (refresh_id, quit_id) = (refresh_item.id().clone(), quit_item.id().clone());
 
             let tray = TrayIconBuilder::new()
+                .with_icon_templated(ring(0.0))
                 .with_title("?")
                 .with_tooltip("Copilot credits")
                 .with_menu(Box::new(menu))
@@ -888,6 +905,7 @@ pub fn run() -> Result<(), String> {
                 hidden_at: None,
                 tab: Tab::Month,
                 last_title: "?".into(),
+                last_ring_step: 0,
                 token_input: String::new(),
                 token_message: None,
             }))

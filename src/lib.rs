@@ -2,6 +2,7 @@
 pub mod chart;
 pub mod config;
 pub mod github;
+pub mod icon;
 pub mod intraday;
 pub mod refresh;
 pub mod status;
