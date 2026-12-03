@@ -1,0 +1,58 @@
+mod common;
+
+use common::at;
+use copilot_meter::store::{Snapshot, Store};
+
+#[test]
+fn snapshots_round_trip_oldest_first_and_filter_by_range() {
+    let store = Store::open_in_memory().unwrap();
+    // Recorded out of order on purpose.
+    store.record_snapshot(at(3, 12, 0), 220.5).unwrap();
+    store.record_snapshot(at(3, 9, 0), 214.25).unwrap();
+    store.record_snapshot(at(2, 23, 55), 0.0).unwrap();
+
+    let got = store.snapshots_between(at(3, 0, 0), at(4, 0, 0)).unwrap();
+
+    assert_eq!(
+        got,
+        vec![
+            Snapshot { at: at(3, 9, 0), month_total: 214.25 },
+            Snapshot { at: at(3, 12, 0), month_total: 220.5 },
+        ]
+    );
+}
+
+#[test]
+fn day_totals_are_upserted_and_filtered_by_month() {
+    use common::dec;
+    use time::{Date, Month};
+
+    let store = Store::open_in_memory().unwrap();
+    store.save_day(dec(2), 10.0).unwrap();
+    store.save_day(dec(1), 5.0).unwrap();
+    store.save_day(dec(2), 12.5).unwrap(); // replaces the earlier value for Dec 2
+    store.save_day(Date::from_calendar_date(2026, Month::November, 30).unwrap(), 99.0).unwrap();
+
+    let got = store.days_in_month(2026, Month::December).unwrap();
+
+    assert_eq!(got, vec![(dec(1), 5.0), (dec(2), 12.5)]);
+}
+
+#[test]
+fn data_survives_reopening_the_file() {
+    let path = std::env::temp_dir().join(format!("copilot-meter-test-{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+
+    {
+        let store = Store::open(&path).unwrap();
+        store.record_snapshot(at(3, 9, 0), 214.25).unwrap();
+        store.save_day(common::dec(3), 214.25).unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let snaps = store.snapshots_between(at(3, 0, 0), at(4, 0, 0)).unwrap();
+    let days = store.days_in_month(2026, time::Month::December).unwrap();
+    std::fs::remove_file(&path).unwrap();
+
+    assert_eq!(snaps, vec![Snapshot { at: at(3, 9, 0), month_total: 214.25 }]);
+    assert_eq!(days, vec![(common::dec(3), 214.25)]);
+}
