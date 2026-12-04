@@ -5,7 +5,7 @@
 
 > **Just a fun project.** Built for fun together with Genie, an AI coding assistant, to scratch
 > my own itch. Use it, clone it, fork it, change it, as is. **No support, roadmap, or releases are
-> planned**, and issues and pull requests may go unanswered. See [Status](#status).
+> planned**, and pull requests may go unanswered. Issues are turned off. See [Status](#status).
 
 A macOS menubar app that shows how much of your monthly GitHub Copilot **AI credit** allowance
 you have left, and whether you are ahead of or behind an even pace.
@@ -140,7 +140,7 @@ on my own Mac.
   displays and macOS versions may not work.
 - **GitHub's billing API may change.** The endpoint and its AI-credit units are recent and could
   change without notice, which would break the app.
-- **No support.** Please don't rely on replies to issues. Forking is the best way to get changes.
+- **No support.** Issues and the wiki are turned off. Forking is the best way to get changes.
 - **Not affiliated with GitHub or Microsoft.** "GitHub" and "Copilot" are their trademarks.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Licensed under the

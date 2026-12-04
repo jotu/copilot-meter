@@ -2,7 +2,7 @@
 
 This is a for-fun project made with Genie. There is no roadmap and no support plan, so **forking
 is the best way to get what you want**. Small bug-fix pull requests are welcome but may be
-answered slowly or not at all. If you want a bigger change, open an issue first, or just fork.
+answered slowly or not at all. Issues are turned off, so for a bigger change just fork.
 
 ## Development
 
