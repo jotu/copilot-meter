@@ -6,6 +6,11 @@ answered slowly or not at all. Issues are turned off, so for a bigger change jus
 
 ## Development
 
+The project pins its Rust toolchain in [`mise.toml`](mise.toml). With
+[mise](https://mise.jdx.dev/) installed, run `mise install` from the repository root, then
+activate mise in your shell or prefix the commands below with `mise exec --`. A matching Rust
+toolchain installed separately also works. macOS and Xcode command line tools are still required.
+
 ```sh
 cargo test                    # pure-logic tests
 cargo clippy --all-targets

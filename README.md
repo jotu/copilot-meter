@@ -33,7 +33,8 @@ months are bucketed in UTC. Only the Today tab's hour labels use your local time
 
 ## Requirements
 
-- macOS 12+ and a Rust toolchain.
+- macOS 12+, Xcode command line tools, and a Rust toolchain. The pinned toolchain can be
+  installed with [mise](https://mise.jdx.dev/); see [Development](#development).
 - A GitHub account with Copilot. The default allowance is 7,000 credits (Pro+); change it in the
   config (below) for other plans.
 - A **fine-grained personal access token** with the read-only account permission **Plan**
@@ -119,6 +120,10 @@ copilot-meter fetch [file]    # per-day totals; with a file, saves a scrubbed fi
 ```
 
 ## Development
+
+Install the pinned Rust toolchain with `mise install` from the repository root. Activate mise in
+your shell, or prefix the commands below (and the install script) with `mise exec --`. A matching
+Rust toolchain installed separately also works. See [CONTRIBUTING.md](CONTRIBUTING.md) for more.
 
 ```sh
 cargo test                    # pure logic: parsing, caching, charts, view text, icon
