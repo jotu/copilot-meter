@@ -19,6 +19,14 @@ you have left, and whether you are ahead of or behind an even pace.
 - **Right-click** for *Refresh now* and *Quit*. Esc, a click elsewhere, or a second click on the
   menubar item closes the popover.
 
+![Menubar ring and remaining credits](docs/screenshots/menubar.png)
+
+<p>
+  <img src="docs/screenshots/today.png" width="32%" alt="Today tab">
+  <img src="docs/screenshots/week.png" width="32%" alt="Week tab">
+  <img src="docs/screenshots/month.png" width="32%" alt="Month tab with projection">
+</p>
+
 Everything is UTC: the allowance resets on the 1st at 00:00 UTC with no rollover, and days and
 months are bucketed in UTC. Only the Today tab's hour labels use your local time.
 
