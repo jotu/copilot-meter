@@ -1,5 +1,11 @@
 # copilot-meter
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+> **Just a fun project.** Built for fun together with Genie, an AI coding assistant, to scratch
+> my own itch. Use it, clone it, fork it, change it, as is. **No support, roadmap, or releases are
+> planned**, and issues and pull requests may go unanswered. See [Status](#status).
+
 A macOS menubar app that shows how much of your monthly GitHub Copilot **AI credit** allowance
 you have left, and whether you are ahead of or behind an even pace.
 
@@ -104,3 +110,18 @@ The logic lives in the library (`src/*.rs`) and is tested at a few seams: `usage
 `refresh` (caching and errors, against a fake `UsageApi`), `store`, `chart`, `view` (text,
 headers, projection, model shares), and `icon`. `src/ui.rs`, `src/github.rs` and the token and
 config glue are verified by running the app.
+
+## Status
+
+This is a hobby project, written with AI assistance and reviewed only as far as I needed it to work
+on my own Mac.
+
+- **As is.** It is tested on one machine (Apple Silicon, one Copilot Pro+ account). Other plans,
+  displays and macOS versions may not work.
+- **GitHub's billing API may change.** The endpoint and its AI-credit units are recent and could
+  change without notice, which would break the app.
+- **No support.** Please don't rely on replies to issues. Forking is the best way to get changes.
+- **Not affiliated with GitHub or Microsoft.** "GitHub" and "Copilot" are their trademarks.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Licensed under the
+[MIT License](LICENSE).

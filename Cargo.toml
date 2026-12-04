@@ -2,6 +2,9 @@
 name = "copilot-meter"
 version = "0.1.0"
 edition = "2024"
+description = "macOS menubar meter for your GitHub Copilot AI credit usage"
+license = "MIT"
+publish = false
 
 [dependencies]
 eframe = "0.38.0"
