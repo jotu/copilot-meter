@@ -68,13 +68,24 @@ Approve the Keychain prompt once more after that first signed install. Later upd
 
 ## Configuration
 
-`~/Library/Application Support/copilot-meter/config.json` is created on first run:
+Settings live in `~/Library/Application Support/copilot-meter/config.json`, outside this repo.
+The app creates it with defaults on first run. To set it up yourself, **copy the template
+[`config.example.json`](config.example.json) and edit it**:
 
-```json
-{ "monthly_allowance_credits": 7000.0 }
+```sh
+mkdir -p "$HOME/Library/Application Support/copilot-meter"
+cp config.example.json "$HOME/Library/Application Support/copilot-meter/config.json"
 ```
 
+| Setting | Meaning |
+| --- | --- |
+| `monthly_allowance_credits` | AI credits included in your Copilot plan per month. Default `7000` (Pro+). |
+
 Restart the app after editing it.
+
+**Secrets:** the config holds no secrets. Your GitHub token is never put in a file: it goes in the
+macOS Keychain (see Install). `.gitignore` also blocks key files, databases, local env files and a
+local `config.json`, so a stray copy won't be committed.
 
 ## How it works
 

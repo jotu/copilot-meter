@@ -1,1 +1,28 @@
 /target
+
+# Never commit secrets or personal data.
+# The app keeps its token in the macOS Keychain and its data in
+# ~/Library/Application Support/copilot-meter, outside this repo. These are a safety net.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.keychain
+*.keychain-db
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.db
+token
+token.*
+*.token
+secrets/
+# Your own config copy. Copy config.example.json to this name and edit it.
+config.json
+# Unscrubbed API responses and local scratch files
+*.local.json
+*.local
+.DS_Store

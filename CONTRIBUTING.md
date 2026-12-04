@@ -21,3 +21,9 @@ cargo run                     # debug build of the menubar app
   e.g. `fix: handle a month with no usage`.
 
 By contributing you agree that your work is licensed under the [MIT License](LICENSE).
+
+## Secrets
+
+Nothing secret belongs in this repo. The token lives in the macOS Keychain. `.gitignore` blocks
+key files, databases, local env files and a local `config.json`. Before committing, check
+`git status` and `git diff --staged`. If you ever commit a token, revoke it right away.
