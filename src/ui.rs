@@ -693,14 +693,11 @@ fn plot(
     // Vertical grid lines, one per label, so the grid carries no clutter of its own.
     let spacer = move |input: egui_plot::GridInput| -> Vec<GridMark> {
         let (lo, hi) = input.bounds;
-        let marks = |values: Vec<f64>| -> Vec<GridMark> {
+        let marks = |values: Vec<f64>, step_size: f64| -> Vec<GridMark> {
             values
                 .into_iter()
                 .filter(|v| *v >= lo - 1e-9 && *v <= hi + 1e-9)
-                .map(|value| GridMark {
-                    value,
-                    step_size: 1.0,
-                })
+                .map(|value| GridMark { value, step_size })
                 .collect()
         };
         match tab {
@@ -709,13 +706,16 @@ fn plot(
                 (-1..=5)
                     .map(|n| day_start + (f64::from(n) * 6.0 - offset_hours) / 24.0)
                     .collect(),
+                1.0,
             ),
-            Tab::Week => marks((0..=days_in_month as i64).map(|d| d as f64).collect()),
+            Tab::Week => marks((0..=days_in_month as i64).map(|d| d as f64).collect(), 1.0),
             Tab::Month => marks(
                 [1, 5, 10, 15, 20, 25, 30]
                     .iter()
                     .map(|d| f64::from(*d) - 1.0)
                     .collect(),
+                // Labels sit five days apart; a smaller step makes egui_plot fade them out.
+                5.0,
             ),
         }
     };

@@ -1,5 +1,6 @@
 # copilot-meter
 
+[![CI](https://github.com/jotu/copilot-meter/actions/workflows/ci.yml/badge.svg)](https://github.com/jotu/copilot-meter/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 > **Just a fun project.** Built for fun together with Genie, an AI coding assistant, to scratch
