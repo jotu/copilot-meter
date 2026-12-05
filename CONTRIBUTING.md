@@ -14,13 +14,16 @@ mise run build                # debug build
 mise run test                 # pure-logic tests
 mise run lint                 # formatting check and Clippy
 mise run check                # formatting, Clippy and tests (as in CI)
+mise run db                   # inspect the app database read-only
 mise run install-app          # build, sign and install the app and login item
 mise exec -- cargo run        # debug build of the menubar app
 ```
 
 `install-app` starts the app and installs a LaunchAgent; see the README's Install section. A
 matching Rust toolchain installed separately also works with the equivalent Cargo commands. macOS
-and Xcode command line tools are still required.
+and Xcode command line tools are still required. The database task uses macOS's `sqlite3` and
+requires the app to have created its database. Its path is configured as `COPILOT_METER_DB` in
+`mise.toml` and does not change the app's database location.
 
 ### Pre-push hook
 

@@ -1,6 +1,9 @@
 [tools]
 rust = "1.100.1"
 
+[env]
+COPILOT_METER_DB = "{{env.HOME}}/Library/Application Support/copilot-meter/data.sqlite"
+
 [hooks]
 enter = 'bash "{{config_root}}/scripts/install-git-hook.sh"'
 
@@ -27,3 +30,7 @@ run = "cargo test --locked"
 [tasks.install-app]
 description = "Build, sign, and install the app and login item"
 run = "bash scripts/install.sh"
+
+[tasks.db]
+description = "Open the app database read-only"
+run = 'sqlite3 -readonly "$COPILOT_METER_DB"'

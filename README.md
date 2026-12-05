@@ -128,6 +128,7 @@ mise run build                # debug build
 mise run test                 # pure-logic tests
 mise run lint                 # formatting check and Clippy
 mise run check                # formatting, Clippy and tests (as in CI)
+mise run db                   # inspect the app database read-only
 mise run install-app          # build, sign and install the app and login item
 mise exec -- cargo run        # run the debug app
 ```
@@ -135,6 +136,9 @@ mise exec -- cargo run        # run the debug app
 `install-app` starts the app and installs a LaunchAgent; see [Install](#install). A matching Rust
 toolchain installed separately also works. With mise activated and the project config trusted, a
 pre-push lint hook is installed automatically; see [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+The database task uses macOS's `sqlite3` and requires the app to have created its database. Its
+path is configured as `COPILOT_METER_DB` in `mise.toml`; this does not change the app's database
+location.
 
 The logic lives in the library (`src/*.rs`) and is tested at a few seams: `usage` (API parsing),
 `refresh` (caching and errors, against a fake `UsageApi`), `store`, `chart`, `view` (text,
