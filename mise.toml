@@ -1,6 +1,9 @@
 [tools]
 rust = "1.100.1"
 
+[hooks]
+enter = 'bash "{{config_root}}/scripts/install-git-hook.sh"'
+
 [tasks.build]
 description = "Build the debug app"
 run = "cargo build --locked"
@@ -9,13 +12,17 @@ run = "cargo build --locked"
 description = "Run the tests"
 run = "cargo test --locked"
 
-[tasks.check]
-description = "Run the CI checks"
+[tasks.lint]
+description = "Check formatting and run Clippy"
 run = [
   "cargo fmt --check",
   "cargo clippy --all-targets --locked -- -D warnings",
-  "cargo test --locked",
 ]
+
+[tasks.check]
+description = "Run the CI checks"
+depends = ["lint"]
+run = "cargo test --locked"
 
 [tasks.install-app]
 description = "Build, sign, and install the app and login item"

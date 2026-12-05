@@ -126,13 +126,15 @@ Install the pinned Rust toolchain with `mise install` from the repository root, 
 ```sh
 mise run build                # debug build
 mise run test                 # pure-logic tests
+mise run lint                 # formatting check and Clippy
 mise run check                # formatting, Clippy and tests (as in CI)
 mise run install-app          # build, sign and install the app and login item
 mise exec -- cargo run        # run the debug app
 ```
 
 `install-app` starts the app and installs a LaunchAgent; see [Install](#install). A matching Rust
-toolchain installed separately also works. See [CONTRIBUTING.md](CONTRIBUTING.md) for more.
+toolchain installed separately also works. With mise activated and the project config trusted, a
+pre-push lint hook is installed automatically; see [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 The logic lives in the library (`src/*.rs`) and is tested at a few seams: `usage` (API parsing),
 `refresh` (caching and errors, against a fake `UsageApi`), `store`, `chart`, `view` (text,
