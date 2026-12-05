@@ -7,16 +7,19 @@ answered slowly or not at all. Issues are turned off, so for a bigger change jus
 ## Development
 
 The project pins its Rust toolchain in [`mise.toml`](mise.toml). With
-[mise](https://mise.jdx.dev/) installed, run `mise install` from the repository root, then
-activate mise in your shell or prefix the commands below with `mise exec --`. A matching Rust
-toolchain installed separately also works. macOS and Xcode command line tools are still required.
+[mise](https://mise.jdx.dev/) installed, run `mise install` from the repository root, then:
 
 ```sh
-cargo test                    # pure-logic tests
-cargo clippy --all-targets
-cargo fmt
-cargo run                     # debug build of the menubar app
+mise run build                # debug build
+mise run test                 # pure-logic tests
+mise run check                # formatting, Clippy and tests (as in CI)
+mise run install-app          # build, sign and install the app and login item
+mise exec -- cargo run        # debug build of the menubar app
 ```
+
+`install-app` starts the app and installs a LaunchAgent; see the README's Install section. A
+matching Rust toolchain installed separately also works with the equivalent Cargo commands. macOS
+and Xcode command line tools are still required.
 
 - Logic lives in the library (`src/*.rs`) and is tested at a few seams; see the README. UI glue
   (`src/ui.rs`, `src/github.rs`, token and config) is checked by running the app.

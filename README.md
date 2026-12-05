@@ -121,15 +121,18 @@ copilot-meter fetch [file]    # per-day totals; with a file, saves a scrubbed fi
 
 ## Development
 
-Install the pinned Rust toolchain with `mise install` from the repository root. Activate mise in
-your shell, or prefix the commands below (and the install script) with `mise exec --`. A matching
-Rust toolchain installed separately also works. See [CONTRIBUTING.md](CONTRIBUTING.md) for more.
+Install the pinned Rust toolchain with `mise install` from the repository root, then use:
 
 ```sh
-cargo test                    # pure logic: parsing, caching, charts, view text, icon
-cargo clippy --all-targets
-cargo run                     # debug build of the app
+mise run build                # debug build
+mise run test                 # pure-logic tests
+mise run check                # formatting, Clippy and tests (as in CI)
+mise run install-app          # build, sign and install the app and login item
+mise exec -- cargo run        # run the debug app
 ```
+
+`install-app` starts the app and installs a LaunchAgent; see [Install](#install). A matching Rust
+toolchain installed separately also works. See [CONTRIBUTING.md](CONTRIBUTING.md) for more.
 
 The logic lives in the library (`src/*.rs`) and is tested at a few seams: `usage` (API parsing),
 `refresh` (caching and errors, against a fake `UsageApi`), `store`, `chart`, `view` (text,
