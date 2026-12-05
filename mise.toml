@@ -1,0 +1,36 @@
+[tools]
+rust = "1.100.1"
+
+[env]
+COPILOT_METER_DB = "{{env.HOME}}/Library/Application Support/copilot-meter/data.sqlite"
+
+[hooks]
+enter = 'bash "{{config_root}}/scripts/install-git-hook.sh"'
+
+[tasks.build]
+description = "Build the debug app"
+run = "cargo build --locked"
+
+[tasks.test]
+description = "Run the tests"
+run = "cargo test --locked"
+
+[tasks.lint]
+description = "Check formatting and run Clippy"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --all-targets --locked -- -D warnings",
+]
+
+[tasks.check]
+description = "Run the CI checks"
+depends = ["lint"]
+run = "cargo test --locked"
+
+[tasks.install-app]
+description = "Build, sign, and install the app and login item"
+run = "bash scripts/install.sh"
+
+[tasks.db]
+description = "Open the app database read-only"
+run = 'sqlite3 -readonly "$COPILOT_METER_DB"'

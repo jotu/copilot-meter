@@ -33,7 +33,8 @@ months are bucketed in UTC. Only the Today tab's hour labels use your local time
 
 ## Requirements
 
-- macOS 12+ and a Rust toolchain.
+- macOS 12+, Xcode command line tools, and a Rust toolchain. The pinned toolchain can be
+  installed with [mise](https://mise.jdx.dev/); see [Development](#development).
 - A GitHub account with Copilot. The default allowance is 7,000 credits (Pro+); change it in the
   config (below) for other plans.
 - A **fine-grained personal access token** with the read-only account permission **Plan**
@@ -120,11 +121,24 @@ copilot-meter fetch [file]    # per-day totals; with a file, saves a scrubbed fi
 
 ## Development
 
+Install the pinned Rust toolchain with `mise install` from the repository root, then use:
+
 ```sh
-cargo test                    # pure logic: parsing, caching, charts, view text, icon
-cargo clippy --all-targets
-cargo run                     # debug build of the app
+mise run build                # debug build
+mise run test                 # pure-logic tests
+mise run lint                 # formatting check and Clippy
+mise run check                # formatting, Clippy and tests (as in CI)
+mise run db                   # inspect the app database read-only
+mise run install-app          # build, sign and install the app and login item
+mise exec -- cargo run        # run the debug app
 ```
+
+`install-app` starts the app and installs a LaunchAgent; see [Install](#install). A matching Rust
+toolchain installed separately also works. With mise activated and the project config trusted, a
+pre-push lint hook is installed automatically; see [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+The database task uses macOS's `sqlite3` and requires the app to have created its database. Its
+path is configured as `COPILOT_METER_DB` in `mise.toml`; this does not change the app's database
+location.
 
 The logic lives in the library (`src/*.rs`) and is tested at a few seams: `usage` (API parsing),
 `refresh` (caching and errors, against a fake `UsageApi`), `store`, `chart`, `view` (text,
